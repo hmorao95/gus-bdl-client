@@ -37,7 +37,7 @@ Issues = "https://github.com/hmorao95/gus-bdl-client/issues"
 [project.scripts]
 # cli(), not main(): main returns the command's value, which sys.exit in the
 # console-script wrapper would echo to stderr and turn into exit status 1.
-gus-bdl = "gusbdl.__main__:cli"
+gus-bdl = "gusbdl.cli:cli"
 
 [project.optional-dependencies]
 # as_polars=True output; pyarrow (for the conversion) is already a runtime dependency.
@@ -207,7 +207,7 @@ ignore = [
 "src/gusbdl/client.py" = [
     "any-type", # the JSON helpers (_get, the cache, the raw objects) carry decoded, untyped JSON
 ]
-"src/gusbdl/__main__.py" = [
+"src/gusbdl/cli.py" = [
     "any-type", # main() returns whatever the Fire-dispatched subcommand returns
 ]
 "examples/*" = [

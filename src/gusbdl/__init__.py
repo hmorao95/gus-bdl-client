@@ -4,15 +4,8 @@ from __future__ import annotations
 
 # Re-export the public surface so callers can do `from gusbdl import BDLClient`
 # without reaching into the private submodules.
-from gusbdl.client import (
-    ANONYMOUS_LIMIT,
-    ATTRIBUTES,
-    MISSING_ATTRIBUTES,
-    REGISTERED_LIMIT,
-    BDLClient,
-    parse_years,
-    teryt_code,
-)
+from gusbdl.client import ANONYMOUS_LIMIT, REGISTERED_LIMIT, BDLClient
+from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
 from gusbdl.exceptions import (
     BDLError,
     BDLHTTPError,

@@ -12,6 +12,8 @@ Client
 Helpers and constants
 ---------------------
 
+.. automodule:: gusbdl.codes
+
 .. autofunction:: gusbdl.teryt_code
 
 .. autofunction:: gusbdl.parse_years
@@ -22,15 +24,15 @@ Helpers and constants
 .. autodata:: gusbdl.client.REGISTERED_LIMIT
    :no-value:
 
-.. autodata:: gusbdl.client.ATTRIBUTES
+.. autodata:: gusbdl.codes.ATTRIBUTES
    :no-value:
 
-.. autodata:: gusbdl.client.MISSING_ATTRIBUTES
+.. autodata:: gusbdl.codes.MISSING_ATTRIBUTES
    :no-value:
 
 .. autodata:: gusbdl.client.TIDY_DIMS
 
-.. autodata:: gusbdl.client.LEVELS
+.. autodata:: gusbdl.codes.LEVELS
 
 Exceptions
 ----------
@@ -53,6 +55,6 @@ Exceptions
 Command line
 ------------
 
-.. autofunction:: gusbdl.__main__.main
+.. autofunction:: gusbdl.cli.main
 
-.. autofunction:: gusbdl.__main__.cli
+.. autofunction:: gusbdl.cli.cli

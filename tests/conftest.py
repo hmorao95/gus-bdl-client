@@ -21,7 +21,7 @@ import wrapkit.http
 from responses import matchers
 
 from gusbdl import BDLClient
-from gusbdl.__main__ import _CLI_HANDLER_FLAG
+from gusbdl.cli import _CLI_HANDLER_FLAG
 from gusbdl.client import CLIENT_ID_ENV
 
 if TYPE_CHECKING:

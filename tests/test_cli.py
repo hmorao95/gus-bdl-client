@@ -9,8 +9,8 @@ import pandas as pd
 import pytest
 import responses
 
-import gusbdl.__main__ as cli_module
-from gusbdl.__main__ import _flatten, _unit_id, _years, cli, main
+import gusbdl.cli as cli_module
+from gusbdl.cli import _flatten, _unit_id, _years, cli, main
 from tests.conftest import (
     KRAKOWSKI,
     POPULATION,
@@ -241,3 +241,10 @@ def test_utf8_pipes(monkeypatch):
     monkeypatch.setattr(sys, "__stderr__", None)
     cli_module._utf8_pipes()
     assert piped.encoding == "utf-8"
+
+
+def test_module_entry_point_runs_cli():
+    """``python -m gusbdl`` runs the same ``cli`` as the console script."""
+    import gusbdl.__main__ as module_main
+
+    assert module_main.cli is cli
