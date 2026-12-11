@@ -1,0 +1,232 @@
+# Agent guide
+
+Instructions for AI coding agents working in this repository. Human contributors
+may find it useful too.
+
+## What this is
+
+`gus-bdl-client` (import name `gusbdl`, command `gus-bdl`) is a small, typed
+Python wrapper around the API of the Local Data Bank (BDL) of Statistics Poland
+(GUS), `https://bdl.stat.gov.pl/api/v1`, documented at
+<https://api.stat.gov.pl/Home/BdlApi?lang=en>. It covers the subject tree,
+variables, territorial units (with TERYT codes), the dictionaries (levels,
+attributes, measures, aggregates, years) and the data by variable and by unit,
+as tidy or wide pandas/polars frames, with a python-fire CLI.
+
+Layout:
+
+- `src/gusbdl/`: the package.
+  - `client.py`: `BDLClient`, the whole HTTP and data layer (the `_get` choke
+    point, paging, frames), the limits, the attribute table, `teryt_code` and
+    `parse_years`.
+  - `exceptions.py`: `BDLError` and its subclasses.
+  - `__main__.py`: the Fire CLI (`BDLCLI`; `main`, which returns the command's
+    value for callers and tests; `cli`, the console-script entry point, which
+    returns `None` so a successful command exits 0 and switches redirected
+    stdout/stderr to UTF-8); also enables `python -m gusbdl`.
+  - `__init__.py`: re-exports the public API; `py.typed` marks it typed.
+- `tests/`: network-mocked pytest suite; `tests/fixtures/` holds real answers
+  recorded on 2026-12-11 and a few synthetic ones (see its `NOTICE.md`).
+  `tests/test_live.py` is the one live smoke test (`-m live`).
+- `docs/`: the Sphinx site (built in CI, not deployed).
+- `examples/`: runnable examples (they call the live API).
+
+Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
+from PyPI (`wrapkit>=0.5,<0.6`): the package logger, `RedactFilter` and CLI
+logging, the CLI runner (`wrapkit.cli.run`) with `as_text` and `resolve_out`,
+the disk cache, retries, the throttle with its daily ledger, the User-Agent,
+the tidy shape (`tidy_frame`, `empty_tidy`), `snake`, polars conversion and
+file writes (`wrapkit.io.write_frame`). Fix shared bugs there, release it,
+then raise the bound here. The BDL is not SDMX; `wrapkit.sdmx` is not used.
+
+## Setup
+
+Managed with [uv](https://docs.astral.sh/uv/). One command:
+
+```bash
+uv sync
+```
+
+`.python-version` pins the local environment to Python 3.12, the minimum
+supported version. CI sets `UV_PYTHON` for each job. On Windows, deep checkout
+paths break mypy and deptry ("filename too long"): run
+`git config core.longpaths true`, and if needed point uv at a short
+environment path with `UV_PROJECT_ENVIRONMENT`.
+
+```bash
+uv run gus-bdl levels
+uv run python -m gusbdl --help
+```
+
+The API works without a key. The optional key comes from the
+`GUS_BDL_CLIENT_ID` environment variable (or `client_id=`); it is sent as the
+`X-ClientId` header, registered with the logger's `RedactFilter`, left out of
+the cache and of the throttle's ledger name. Never put it in a URL, a log, a
+fixture or a commit.
+
+## Quality gate (must pass before every commit)
+
+CI runs exactly these; run them locally first:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run codespell src tests docs README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
+uv run mypy                                             # strict
+uv run ty check
+uv run pytest                                           # coverage >= 95%; also checks pyproject == CITATION == README
+uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+uv lock --check
+```
+
+`docs/usage.md` mirrors the README from "Usage" to "Errors": keep them in
+step. Do not weaken the gate to make it pass. Fix the code, or if a rule is
+genuinely wrong for a line, add a narrowly-scoped ignore with a comment.
+Polish words that codespell mistakes for typos go in
+`[tool.codespell] ignore-words-list`.
+
+## Conventions
+
+- **Docstrings**: Google style, enforced by `interrogate` and ruff `D`/`DOC`.
+- **Typing**: `mypy --strict` and `ty check` must pass.
+- **Exceptions**: assign the message to `msg`, then `raise` (ruff `EM`).
+  Package errors derive from `BDLError`: `NotFoundError` (404),
+  `BDLHTTPError` (other refusals, with the API's `errorCode`),
+  `QuotaExceededError` (429), `BlockedError` (an HTML page). A malformed
+  success answer is a `ValueError`.
+- **HTTP**: every request goes through `BDLClient._get`: cache lookup,
+  `get_with_retries` with the shared `Throttle` and `RETRY_POLICY` (5xx and
+  transport errors only; never 429), HTML check, error mapping, cache store
+  (successes only). `format=json` and `lang` are appended to every query.
+  Paged requests go through `_paged` (`page-size=100`).
+- **Limits**: `ANONYMOUS_LIMIT` / `REGISTERED_LIMIT` encode the published
+  limits (see below). Do not loosen them; never add code that waits out a
+  multi-hour 429 or tries to get past an HTML challenge.
+- **Cache**: off by default (`cache_dir=None`, the owner's rule). Keep it off.
+- **Frames**: list methods return the API's fields as snake_case columns
+  (lists joined with ", "); data methods return the tidy shape
+  (`TIDY_DIMS`), with `teryt` and the attribute flags.
+
+## The API, as found
+
+Checked live on 11 December 2026 with 18 small, sequential requests (2 to
+10 s apart), plus the live smoke test. Three `units/search` requests were
+refused with HTTP 429 ("Maximum admitted 1000 per 12 h") while requests just
+before and after succeeded: the anonymous quota is counted per address, this
+address had apparently used it up through other traffic, and the count seems
+to be kept per server node. So `units/search`, `units/{id}`, `aggregates`,
+`years`, `subjects?parent-id=` and `variables?subject-id=` were not seen live;
+their fixtures are synthetic, in the documented shapes, and the code reads
+them generically.
+
+### Limits and terms
+
+- **Published limits** (API page and the methods description PDF, section
+  2.3, both read 2026-12-11): anonymous 5/s, 100/15 min, 1,000/12 h,
+  10,000/7 d; with a key 10/s, 500/15 min, 5,000/12 h, 50,000/7 d.
+- `ANONYMOUS_LIMIT = RateLimit(requests_per_second=5, per_hour=400,
+  per_day=1000)`: 9 s spacing (100 per 15 min) and a rolling 24-hour count of
+  1,000 (so no 12-hour window holds more than 1,000, and 7 days at most
+  7,000). `REGISTERED_LIMIT = RateLimit(10, per_hour=2000, per_day=5000)`:
+  1.8 s spacing. Throttle keys: `bdl.stat.gov.pl` and
+  `bdl.stat.gov.pl-registered`.
+- **Headers**: every answer carries `X-Rate-Limit-Limit: 7d`,
+  `X-Rate-Limit-Remaining` and `X-Rate-Limit-Reset` (the 7-day window only).
+  The remaining counts jumped between 9997 and 9999 across consecutive
+  requests, so the counters look per server node; they are not used.
+- **Quota answer**: HTTP 429, `{"errorResult": "API calls quota exceeded!
+  Maximum admitted 1000 per 12 h."}` and `Retry-After: 21724 sec` (a number
+  with a ` sec` suffix, which `wrapkit.http.RetryPolicy` does not parse).
+  The client raises `QuotaExceededError` with `retry_after` parsed.
+- **Key**: free registration on the API page; sent as the `X-ClientId`
+  header (a 36-character string).
+- **Terms**: data under CC BY 4.0 (API page); the Statistics Poland copyright
+  page asks that the source be given; the API's regulations (methods
+  description, section 3) make access free and prohibit overloading the
+  service.
+- No bot challenge was met. Answers set two session cookies
+  (`cookie`, `cookiesession1`); the client ignores them.
+
+### Endpoints and parameters
+
+- Parameters are kebab-case in practice (`page-size`, `unit-level`,
+  `var-id`, `parent-id`, `subject-id`, `unit-parent-id`, `aggregate-id`),
+  though the methods PDF writes them in camelCase. `year` and `var-id` repeat.
+- `format=json` and `lang=en|pl` on every request. Answers are
+  `application/json; charset=utf-8` with `Cache-Control: public,max-age=1800`
+  and an `ETag`.
+- **Paging**: `page` (from 0) and `page-size` (1 to 100; 101 gives HTTP 412,
+  `errorCode` 8). Paged answers have `totalRecords` and `links` (`first`,
+  `self`, `next`, `last`); `subjects` and `units` also `page` and `pageSize`,
+  `data/by-variable` does not. `levels`, `attributes`, `measures` (and, per the docs,
+  `aggregates`, `years`) are not paged: `{totalRecords, results}`.
+- `measures`: 76 units of measurement, `{id, name, description}` (`26`,
+  `person`, `number of persons`).
+- `subjects`: `{id, name, hasVariables, children[], levels[]}` (top-level
+  categories have no `parentId`); ids `K..` (category), `G..` (group), `P..`
+  (subgroup with variables). 33 top-level subjects.
+- `variables/search?name=`: matches the labels; "population" matched 1,757
+  variables. Objects: `{id, subjectId, n1, n2?, level, measureUnitId,
+  measureUnitName}`. `variables/{id}` adds `years[]` (72305: 1995 to 2025).
+- `units?level=2`: `{id, name, parentId, level, hasDescription}`; names are
+  Polish upper case (`MAŁOPOLSKIE`) even with `lang=en`.
+- `levels`: names are Polish even with `lang=en` ("Poziom Województw").
+- `attributes`: 18 flags `{id, name, symbol, description}`; `name` is what is
+  displayed (`value`, `0`, `-`, `- or 0`). Copied into `ATTRIBUTES`.
+- `data/by-variable/{id}?unit-level=&year=`: `{totalRecords, links,
+  variableId, measureUnitId, aggregateId, lastUpdate (null), results: [{id,
+  name, values: [{year: "2023", val: 3429632, attrId: 1}]}]}`. The year is a
+  string.
+- `data/by-unit/{id}?var-id=&year=`: `{totalRecords, unitId, unitName,
+  aggregateId, results: [{id, measureUnitId, lastUpdate, values: [...]}]}`.
+- **Errors**: `{"errors": [{errorResult, errorReason, errorSolution,
+  errorCode, errorHelp}]}`; an unknown variable is HTTP 404 with `errorCode`
+  3.
+- **Unit ids**: 12 digits = macroregion (2), voivodeship (2), region (1),
+  subregion (2), powiat (2), gmina (2), gmina type (1). Voivodeship + powiat +
+  gmina + type is TERYT (`011212001011` is 1201011, Bochnia). Checked on the
+  voivodeship ids seen live (12, 24, 08) and the methods PDF's example
+  `011212001011`; the powiat/gmina rule follows from that layout.
+
+## Tests
+
+- Never hit the network. Register routes with `responses` through
+  `tests/conftest.py`'s `add_route`, with `query(...)` for the exact query
+  (it appends paging, `format` and `lang`); unregistered URLs fail the test.
+  Data calls also need `add_measures()`.
+- `last_page()` drops a page's `next` link; tests edit `load()`ed fixtures in
+  memory for other cases.
+- CLI tests drive `gusbdl.__main__.main([...])` with an argv list.
+- Autouse fixtures patch wrapkit's sleeps, reset the shared throttle, clear
+  `GUS_BDL_CLIENT_ID` and point the home directory (cache, daily ledger) at a
+  temporary folder.
+- `uv run pytest -m live` runs the live smoke test (two requests).
+
+## Dependencies
+
+- Runtime deps with `uv add <pkg>`; dev/typing deps in their groups.
+- A dependency used only at runtime by pandas (`pyarrow`) is listed in
+  `[tool.deptry.per_rule_ignores] DEP002`.
+
+## Citation and data terms
+
+Keep `CITATION.cff` and the README citation in step with each release, and the
+README "Data and terms" section true: MIT covers the code only; the data are
+CC BY 4.0 from Statistics Poland; no data ship in the package (the sdist and
+wheel leave `tests/` out).
+
+## Git and releases
+
+- Work on a branch, open a PR, and squash-merge once CI is green.
+- **Commit as the repo owner.** Do not skip hooks or bypass signing.
+- **Releasing** (SemVer): move the `[Unreleased]` changelog items under a new
+  version; bump **`pyproject.toml`**, **`CITATION.cff`** (`version`,
+  `date-released`), **`src/gusbdl/__init__.py`**, the README citation and
+  **`uv.lock`**; commit, push, wait for CI; `git tag -a vX.Y.Z` and
+  `gh release create vX.Y.Z`.
+- Publishing a GitHub release runs `.github/workflows/publish.yml` (no manual
+  trigger): it checks that the tag, `pyproject`, `CITATION` and
+  `__version__` agree, then `uv build` and `uv publish` through PyPI Trusted
+  Publishing in the `pypi` environment. Actions are pinned to commit SHAs.

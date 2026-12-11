@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `BDLClient`, a typed wrapper over the API of the Statistics Poland (GUS)
+  Local Data Bank (`https://bdl.stat.gov.pl/api/v1`), in English or Polish
+  (`lang="en"` or `"pl"`), usable as a context manager.
+- Subjects: `subjects()` (top level or children), `search_subjects()`,
+  `subject()` and `subject_tree()` (depth-first walk, with `max_depth`).
+- Variables: `variables()` (by subject, level and years), `search_variables()`
+  and `variable()`; frames carry a joined `name` of the labels `n1` to `n5`.
+- Territorial units: `units()` (by parent and level), `search_units()` and
+  `unit()`, each with its TERYT code; `teryt_code()` converts a 12-digit BDL
+  unit id.
+- Dictionaries: `levels()`, `attributes()`, `measures()`, `aggregates()` and
+  `years()`.
+- Data: `data_by_variable()` (one variable for many units, with
+  `unit_level`, `years`, `unit_parent_id`, `aggregate_id`) and `data_by_unit()`
+  (several variables for one unit), following the API's pages of 100, in the
+  tidy shape (`date`, `variable_id`, `unit_id`, `unit_name`, `teryt`,
+  `attr_id`, `attr_symbol`, `value`, `unit`) or wide, as pandas or polars.
+- Attribute flags: `ATTRIBUTES` and `MISSING_ATTRIBUTES`; values flagged as
+  not available become NaN (`mask_missing=True`).
+- `parse_years()`: years as a number, list, comma-separated text or range.
+- The BDL's published limits enforced by the throttle (`ANONYMOUS_LIMIT`,
+  `REGISTERED_LIMIT`); an optional API key from `GUS_BDL_CLIENT_ID`, sent as
+  `X-ClientId` and never logged or cached.
+- `BDLError`, `BDLHTTPError`, `NotFoundError`, `QuotaExceededError` (HTTP 429,
+  not retried) and `BlockedError` (an HTML page instead of JSON).
+- Optional on-disk cache (off by default; one day) and retries of 5xx and
+  dropped connections.
+- The `gus-bdl` command line (python-fire): `subjects`, `subject-tree`,
+  `search-subjects`, `variables`, `search-variables`, `units`, `search-units`,
+  `levels`, `attributes`, `measures`, `aggregates`, `years`,
+  `data-by-variable` and `data-by-unit`, with `--output` to CSV, Excel,
+  Parquet or JSON.
+- Network-free test suite on recorded real and synthetic answers, one opt-in
+  live smoke test, Sphinx docs, CI, docs and release-triggered publish
+  workflows.
+
+[Unreleased]: https://github.com/hmorao95/gus-bdl-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/gus-bdl-client/releases/tag/v0.1.0

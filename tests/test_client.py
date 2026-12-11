@@ -1,0 +1,704 @@
+"""Tests for :class:`gusbdl.BDLClient`, against recorded and synthetic answers."""
+
+from __future__ import annotations
+
+import logging
+
+import pandas as pd
+import pytest
+import requests
+import responses
+from wrapkit.http import RateLimitError
+
+from gusbdl import (
+    ANONYMOUS_LIMIT,
+    REGISTERED_LIMIT,
+    BDLClient,
+    BDLHTTPError,
+    BlockedError,
+    NotFoundError,
+    QuotaExceededError,
+)
+from gusbdl.client import (
+    CLIENT_ID_ENV,
+    USER_AGENT,
+    _error_detail,
+    _frame,
+    _results,
+    _retry_seconds,
+    _var_ids,
+    _with_name,
+    _with_teryt,
+)
+from tests.conftest import (
+    BASE,
+    KRAKOWSKI,
+    POPULATION,
+    add_measures,
+    add_route,
+    last_page,
+    load,
+    query,
+)
+
+# The example key of the BDL methods description, not a real one.
+FAKE_ID = "1A6B2AB1-0DF0-4DAC-74A3-07D7C07FC3BE"
+
+
+# -- configuration -------------------------------------------------------------
+
+
+def test_bad_language():
+    """Only ``en`` and ``pl`` are accepted."""
+    with pytest.raises(ValueError, match="lang must be"):
+        BDLClient(lang="de")
+
+
+def test_anonymous_by_default(client):
+    """Without a key the client uses the anonymous limits."""
+    assert not client.registered
+    assert client.limit is ANONYMOUS_LIMIT
+    assert ANONYMOUS_LIMIT.interval == pytest.approx(9.0)
+    assert repr(client) == "BDLClient(lang='en', registered=False)"
+
+
+def test_key_from_environment(monkeypatch):
+    """The key is read from GUS_BDL_CLIENT_ID and switches to the higher limits."""
+    monkeypatch.setenv(CLIENT_ID_ENV, FAKE_ID)
+    client = BDLClient()
+    assert client.registered
+    assert client.limit is REGISTERED_LIMIT
+    assert REGISTERED_LIMIT.interval == pytest.approx(1.8)
+    assert FAKE_ID not in repr(client)
+
+
+def test_too_fast_is_refused():
+    """A rate above the limit raises RateLimitError."""
+    with pytest.raises(RateLimitError):
+        BDLClient(requests_per_second=1.0)
+
+
+def test_close_keeps_a_callers_session():
+    """A session passed in is not closed by the client."""
+    session = requests.Session()
+    with BDLClient(session=session) as client:
+        assert client._session is session
+    assert not client._owns_session
+
+
+@responses.activate
+def test_key_sent_as_header_and_never_logged(caplog):
+    """The key goes out as X-ClientId and is masked in the log."""
+    route = add_route("levels", "levels", params=query())
+    client = BDLClient(client_id=FAKE_ID)
+    with caplog.at_level(logging.DEBUG, logger="gusbdl"):
+        client.levels()
+        logging.getLogger("gusbdl").debug("key %s", FAKE_ID)
+    sent = route.calls[0].request
+    assert sent.headers["X-ClientId"] == FAKE_ID
+    assert sent.headers["User-Agent"] == USER_AGENT
+    assert FAKE_ID not in str(sent.url)
+    assert FAKE_ID not in caplog.text
+    assert "key ***" in caplog.text
+
+
+@responses.activate
+def test_anonymous_sends_no_key(client):
+    """An anonymous client sends no X-ClientId header."""
+    route = add_route("levels", "levels", params=query())
+    client.levels()
+    assert route.calls[0].request.headers.get("X-ClientId") is None
+
+
+@responses.activate
+def test_throttle_spaces_requests(client, sleeps):
+    """Consecutive requests wait for the anonymous spacing (9 s)."""
+    add_route("levels", "levels", params=query())
+    client.levels()
+    client.levels()
+    assert sleeps
+    assert sleeps[-1] == pytest.approx(9.0, abs=0.5)
+
+
+# -- errors --------------------------------------------------------------------
+
+
+@responses.activate
+def test_not_found(client):
+    """An unknown id raises NotFoundError with the API's message and code."""
+    add_route("variables/999999999", "error_not_found", status=404)
+    with pytest.raises(NotFoundError, match="The resource does not exist") as info:
+        client.variable(999999999)
+    assert info.value.status_code == 404
+    assert info.value.error_code == 3
+
+
+@responses.activate
+def test_validation_error(client):
+    """A refused parameter raises BDLHTTPError with the API's message."""
+    add_route("levels", "error_page_size", status=412)
+    with pytest.raises(BDLHTTPError, match="pageSize") as info:
+        client.levels()
+    assert info.value.error_code == 8
+    assert not isinstance(info.value, NotFoundError)
+
+
+@responses.activate
+def test_quota_is_not_retried(client):
+    """HTTP 429 raises QuotaExceededError at once, with the Retry-After."""
+    route = add_route(
+        "levels", "error_quota", status=429, headers={"Retry-After": "21724 sec"}
+    )
+    with pytest.raises(QuotaExceededError, match="1000 per 12 h") as info:
+        client.levels()
+    assert info.value.retry_after == 21724
+    assert "6.0 h" in str(info.value)
+    assert route.call_count == 1
+
+
+@responses.activate
+def test_short_quota_wait(client):
+    """A short Retry-After is shown in seconds; a missing one is left out."""
+    add_route(
+        "levels", {"errorResult": "slow down"}, status=429, headers={"Retry-After": "2"}
+    )
+    with pytest.raises(QuotaExceededError, match="Retry in 2 s"):
+        client.levels()
+    assert str(QuotaExceededError("x")).startswith(
+        "BDL request quota exceeded: x A free"
+    )
+
+
+@responses.activate
+def test_html_page_is_blocked(client):
+    """An HTML answer (a challenge or block page) raises BlockedError."""
+    responses.add(
+        responses.GET,
+        f"{BASE}/levels",
+        body="<html>Just a moment...</html>",
+        status=403,
+        content_type="text/html",
+    )
+    with pytest.raises(BlockedError, match="HTML page"):
+        client.levels()
+
+
+@responses.activate
+def test_server_error_is_retried(client):
+    """A 5xx is retried, then the answer is used."""
+    responses.add(responses.GET, f"{BASE}/levels", status=503, body="")
+    add_route("levels", "levels")
+    assert len(client.levels()) == 8
+
+
+@responses.activate
+def test_error_without_json_body(client):
+    """A non-JSON error body is quoted, shortened."""
+    responses.add(responses.GET, f"{BASE}/levels", status=400, body="Bad   request")
+    with pytest.raises(BDLHTTPError, match="Bad request"):
+        client.levels()
+
+
+@responses.activate
+def test_success_not_json(client):
+    """A success answer that is not JSON is a ValueError."""
+    responses.add(responses.GET, f"{BASE}/levels", status=200, body="nope")
+    with pytest.raises(ValueError, match="not JSON"):
+        client.levels()
+
+
+@responses.activate
+def test_success_not_an_object(client):
+    """A success answer that is not a JSON object is a ValueError."""
+    add_route("levels", [1, 2])
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        client.levels()
+
+
+def test_results_must_be_objects():
+    """``results`` must be a list of objects."""
+    assert _results({}) == []
+    with pytest.raises(ValueError, match="results"):
+        _results({"results": [1]})
+
+
+def test_error_detail_shapes():
+    """Both error shapes are read; anything else gives no detail."""
+    assert _error_detail(None) == ("", None)
+    assert _error_detail({"errors": ["x"]}) == ("", None)
+    assert _error_detail({"errorResult": "quota"}) == ("quota", None)
+    assert _error_detail(load("error_not_found"))[1] == 3
+
+
+def test_retry_seconds():
+    """``Retry-After`` is read as "N sec" or a number."""
+    assert _retry_seconds("21724 sec") == 21724
+    assert _retry_seconds("5") == 5
+    assert _retry_seconds(None) is None
+    assert _retry_seconds("Fri, 11 Dec 2026 16:00:00 GMT") is None
+
+
+# -- subjects ------------------------------------------------------------------
+
+
+@responses.activate
+def test_subjects_top_level(client):
+    """The top-level subjects, with list fields as text."""
+    add_route("subjects", last_page(load("subjects_top_en")), params=query(page=0))
+    frame = client.subjects()
+    assert frame["id"].tolist() == ["K15", "K43", "K27", "K47", "K11"]
+    assert frame.loc[0, "name"] == "PRICES"
+    assert frame.loc[0, "children"] == "G186, G187, G188, G189, G405"
+    assert frame.loc[2, "levels"] == "3, 5, 6"
+    assert not frame.loc[0, "has_variables"]
+
+
+@responses.activate
+def test_subjects_follow_pages(client):
+    """Pages are fetched until there is no ``next`` link."""
+    first = load("subjects_top_en")
+    second = last_page(load("subjects_top_en"))
+    second["results"] = [{"id": "K99", "name": "LAST"}]
+    add_route("subjects", first, params=query(page=0))
+    add_route("subjects", second, params=query(page=1))
+    frame = client.subjects()
+    assert len(frame) == 6
+    assert frame["id"].iloc[-1] == "K99"
+
+
+@responses.activate
+def test_paging_stops_at_total(client):
+    """Paging stops once ``totalRecords`` are in, even with a ``next`` link."""
+    page = load("subjects_top_en")
+    page["totalRecords"] = 5
+    add_route("subjects", page, params=query(page=0))
+    assert len(client.subjects()) == 5
+
+
+@responses.activate
+def test_children_and_search(client):
+    """``parent_id`` and ``search_subjects`` send the right query."""
+    add_route(
+        "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
+    )
+    add_route(
+        "subjects/search",
+        "synthetic_subjects_g7",
+        params=query([("name", "sex")], page=0),
+    )
+    assert client.subjects("K3")["parent_id"].tolist() == ["K3", "K3"]
+    found = client.search_subjects("sex")
+    assert found.loc[0, "dimensions"] == "sex"
+
+
+@responses.activate
+def test_subject(client):
+    """One subject, as the API's object."""
+    add_route("subjects/G7", {"id": "G7", "name": "POPULATION"}, params=query())
+    assert client.subject("G7")["name"] == "POPULATION"
+
+
+@responses.activate
+def test_subject_tree(client):
+    """The tree is walked depth first, below a subject."""
+    add_route(
+        "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
+    )
+    add_route(
+        "subjects", "synthetic_subjects_g7", params=query([("parent-id", "G7")], page=0)
+    )
+    tree = client.subject_tree("K3")
+    assert tree["id"].tolist() == ["G7", "P2137", "G8"]
+    assert tree["depth"].tolist() == [1, 2, 1]
+
+
+@responses.activate
+def test_subject_tree_depth(client):
+    """``max_depth`` stops the walk."""
+    add_route(
+        "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
+    )
+    assert client.subject_tree("K3", max_depth=1)["id"].tolist() == ["G7", "G8"]
+    with pytest.raises(ValueError, match="max_depth"):
+        client.subject_tree("K3", max_depth=0)
+
+
+# -- variables -----------------------------------------------------------------
+
+
+@responses.activate
+def test_search_variables(client):
+    """Variables found by name, with the joined ``name``."""
+    add_route(
+        "variables/search",
+        last_page(load("variables_search_population_en")),
+        params=query(
+            [
+                ("name", "population"),
+                ("subject-id", "P1350"),
+                ("level", "6"),
+                ("year", "2024"),
+            ],
+            page=0,
+        ),
+    )
+    frame = client.search_variables(
+        "population", subject_id="P1350", level=6, years=2024
+    )
+    assert frame["id"].tolist() == [9179, 1365239, 498816]
+    assert frame.loc[1, "name"] == "total net migration per 1000 population | total"
+    assert frame.loc[0, "name"] == "concerning self-taxation of the population"
+    assert frame.loc[1, "measure_unit_name"] == "person"
+
+
+@responses.activate
+def test_variables_of_subject(client):
+    """``variables`` filters by subject and years."""
+    add_route(
+        "variables",
+        last_page(load("variables_search_population_en")),
+        params=query(
+            [("subject-id", "P2137"), ("year", "2023"), ("year", "2024")], page=0
+        ),
+    )
+    assert len(client.variables("P2137", years="2023-2024")) == 3
+
+
+@responses.activate
+def test_no_variables(client):
+    """An empty list gives an empty frame."""
+    add_route("variables", {"totalRecords": 0, "results": []}, params=query(page=0))
+    assert client.variables().empty
+
+
+@responses.activate
+def test_variable(client):
+    """One variable's description."""
+    add_route(f"variables/{POPULATION}", "variable_72305_en", params=query())
+    item = client.variable(POPULATION)
+    assert item["subjectId"] == "P2137"
+    assert item["years"][0] == 1995
+
+
+# -- units ---------------------------------------------------------------------
+
+
+@responses.activate
+def test_units_with_teryt(client):
+    """Voivodeships carry their 2-digit TERYT code."""
+    add_route(
+        "units",
+        last_page(load("units_level2_en")),
+        params=query([("level", "2")], page=0),
+    )
+    frame = client.units(level=2)
+    assert frame["name"].tolist() == ["MAŁOPOLSKIE", "ŚLĄSKIE", "LUBUSKIE"]
+    assert frame["teryt"].tolist() == ["12", "24", "08"]
+    assert frame.loc[0, "parent_id"] == "010000000000"
+
+
+@responses.activate
+def test_units_by_parent(client):
+    """``parent_id`` is sent as ``parent-id``."""
+    add_route(
+        "units",
+        {"totalRecords": 0, "results": []},
+        params=query([("parent-id", "010000000000")], page=0),
+    )
+    assert client.units("010000000000").empty
+
+
+@responses.activate
+def test_search_units(client):
+    """Units found by name, with gmina and powiat TERYT codes."""
+    add_route(
+        "units/search",
+        "synthetic_units_search",
+        params=query(
+            [("name", "Bochnia"), ("level", "6"), ("year", "2024"), ("kind", "1")],
+            page=0,
+        ),
+    )
+    frame = client.search_units("Bochnia", level=6, years=[2024], kind="1")
+    assert frame["teryt"].tolist() == ["1201011", "1201"]
+
+
+@responses.activate
+def test_unit(client):
+    """One unit, with its TERYT code added."""
+    add_route("units/011212001011", "synthetic_unit", params=query())
+    assert client.unit("011212001011")["teryt"] == "1201011"
+
+
+# -- dictionaries ----------------------------------------------------------------
+
+
+@responses.activate
+def test_dictionaries(client):
+    """Levels, attributes, measures, aggregates and years as frames."""
+    add_route("levels", "levels", params=query())
+    add_route("attributes", "attributes_en", params=query())
+    add_measures()
+    add_route("aggregates", "synthetic_aggregates", params=query())
+    add_route("years", "synthetic_years", params=query())
+    assert client.levels().loc[2, "name"] == "Poziom Województw"
+    attributes = client.attributes()
+    assert attributes.set_index("id").loc[4, "symbol"] == "x"
+    assert client.measures().set_index("id").loc[26, "name"] == "person"
+    assert client.aggregates()["level"].tolist() == [6, 6]
+    assert client.years()["id"].tolist() == [2023, 2024]
+
+
+@responses.activate
+def test_polish(client):
+    """``lang="pl"`` asks for Polish."""
+    add_route("levels", "levels", params=query(lang="pl"))
+    assert len(BDLClient(lang="PL").levels()) == 8
+
+
+# -- data ------------------------------------------------------------------------
+
+
+def _by_variable_params(page: int) -> dict[str, object]:
+    """The query of the voivodeship population request."""
+    return query([("unit-level", "2"), ("year", "2023"), ("year", "2024")], page=page)
+
+
+@responses.activate
+def test_data_by_variable(client):
+    """One variable for voivodeships, in the tidy shape."""
+    add_route(
+        f"data/by-variable/{POPULATION}",
+        last_page(load("data_by_variable_72305_level2_en")),
+        params=_by_variable_params(0),
+    )
+    add_measures()
+    frame = client.data_by_variable(POPULATION, unit_level=2, years=[2024, 2023])
+    assert frame.columns.tolist() == [
+        "date",
+        "variable_id",
+        "unit_id",
+        "unit_name",
+        "teryt",
+        "attr_id",
+        "attr_symbol",
+        "value",
+        "unit",
+    ]
+    assert len(frame) == 6
+    first = frame.iloc[0]
+    assert first["unit_id"] == "011200000000"
+    assert first["unit_name"] == "MAŁOPOLSKIE"
+    assert first["teryt"] == "12"
+    assert first["date"] == pd.Timestamp("2023-01-01")
+    assert first["value"] == 3429632
+    assert first["unit"] == "person"
+    assert first["attr_id"] == "1"
+    assert pd.isna(first["attr_symbol"])
+    assert frame["value"].dtype == "float64"
+
+
+@responses.activate
+def test_data_by_variable_pages(client):
+    """All pages of units are fetched."""
+    first = load("data_by_variable_72305_level2_en")
+    second = last_page(load("data_by_variable_72305_level2_en"))
+    second["results"] = [
+        {
+            "id": "021400000000",
+            "name": "MAZOWIECKIE",
+            "values": [{"year": "2024", "val": 5.5e6, "attrId": 1}],
+        }
+    ]
+    add_route(f"data/by-variable/{POPULATION}", first, params=_by_variable_params(0))
+    add_route(f"data/by-variable/{POPULATION}", second, params=_by_variable_params(1))
+    add_measures()
+    frame = client.data_by_variable(POPULATION, unit_level=2, years="2023,2024")
+    assert len(frame) == 7
+    assert "14" in frame["teryt"].tolist()
+
+
+@responses.activate
+def test_missing_values_are_masked(client):
+    """Values flagged as not available become NaN, unless kept."""
+    payload = last_page(load("data_by_variable_72305_level2_en"))
+    payload["results"][0]["values"][0] = {"year": "2023", "val": 0, "attrId": 4}
+    params = query(
+        [("unit-parent-id", "010000000000"), ("aggregate-id", "1"), ("year", "2023")],
+        page=0,
+    )
+    add_route(f"data/by-variable/{POPULATION}", payload, params=params)
+    add_route(f"data/by-variable/{POPULATION}", payload, params=params)
+    add_measures()
+    masked = client.data_by_variable(
+        POPULATION, unit_parent_id="010000000000", aggregate_id=1, years=2023
+    )
+    row = masked[
+        (masked["unit_id"] == "011200000000") & (masked["date"].dt.year == 2023)
+    ]
+    assert pd.isna(row["value"].iloc[0])
+    assert row["attr_symbol"].iloc[0] == "x"
+    kept = client.data_by_variable(
+        POPULATION,
+        unit_parent_id="010000000000",
+        aggregate_id=1,
+        years=2023,
+        mask_missing=False,
+    )
+    row = kept[(kept["unit_id"] == "011200000000") & (kept["date"].dt.year == 2023)]
+    assert row["value"].iloc[0] == 0
+
+
+@responses.activate
+def test_data_by_variable_wide(client):
+    """``wide=True``: one row per unit, one column per year."""
+    add_route(
+        f"data/by-variable/{POPULATION}",
+        last_page(load("data_by_variable_72305_level2_en")),
+        params=_by_variable_params(0),
+    )
+    add_measures()
+    wide = client.data_by_variable(
+        POPULATION, unit_level=2, years=[2023, 2024], wide=True
+    )
+    assert wide.columns.tolist() == ["unit_id", "unit_name", "teryt", "2023", "2024"]
+    assert len(wide) == 3
+    assert wide.loc[wide["teryt"] == "24", "2024"].item() == 4291441
+
+
+@responses.activate
+def test_data_by_variable_empty(client):
+    """No data gives the empty tidy (or wide) frame."""
+    empty = {"totalRecords": 0, "measureUnitId": 26, "results": []}
+    add_route(f"data/by-variable/{POPULATION}", empty, params=query(page=0))
+    add_measures()
+    frame = client.data_by_variable(POPULATION)
+    assert frame.empty
+    assert "teryt" in frame.columns
+    wide = client.data_by_variable(POPULATION, wide=True)
+    assert wide.columns.tolist() == ["unit_id", "unit_name", "teryt"]
+
+
+@responses.activate
+def test_data_by_variable_polars(client):
+    """``as_polars=True`` returns a polars frame."""
+    add_route(
+        f"data/by-variable/{POPULATION}",
+        last_page(load("data_by_variable_72305_level2_en")),
+        params=_by_variable_params(0),
+    )
+    add_measures()
+    frame = client.data_by_variable(
+        POPULATION, unit_level=2, years=[2023, 2024], as_polars=True
+    )
+    assert frame.height == 6
+
+
+def _by_unit_params(ids, page=0, years=("2023", "2024")):
+    """The query of a by-unit request."""
+    return query(
+        [*(("var-id", str(v)) for v in ids), *(("year", y) for y in years)], page=page
+    )
+
+
+@responses.activate
+def test_data_by_unit(client):
+    """Several variables for one unit, tidy and wide."""
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}",
+        "data_by_unit_011212000000_en",
+        params=_by_unit_params([72305, 60559]),
+    )
+    add_measures()
+    frame = client.data_by_unit(KRAKOWSKI, "72305,60559", years="2023-2024")
+    assert len(frame) == 4
+    assert set(frame["unit_name"]) == {"SUBREGION KRAKOWSKI"}
+    assert frame["teryt"].isna().all()
+    assert frame["variable_id"].tolist() == ["60559", "60559", "72305", "72305"]
+    assert frame["unit"].tolist() == ["person"] * 4
+
+    wide = client.data_by_unit(KRAKOWSKI, [72305, 60559], years=[2023, 2024], wide=True)
+    assert wide.columns.tolist() == ["date", "60559", "72305"]
+    assert wide.loc[1, "72305"] == 774757
+
+
+@responses.activate
+def test_data_by_unit_in_chunks(client):
+    """More than 50 variables are asked for in several requests."""
+    ids = list(range(1, 53))
+    empty = {"totalRecords": 0, "unitId": KRAKOWSKI, "unitName": "X", "results": []}
+    first = add_route(
+        f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params(ids[:50], years=())
+    )
+    second = add_route(
+        f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params(ids[50:], years=())
+    )
+    frame = client.data_by_unit(KRAKOWSKI, ids)
+    assert frame.empty
+    assert first.call_count == second.call_count == 1
+
+
+@responses.activate
+def test_data_by_unit_empty_wide(client):
+    """No data gives a wide frame with only ``date``."""
+    empty = {"totalRecords": 0, "results": []}
+    add_route(f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params([5], years=()))
+    wide = client.data_by_unit(KRAKOWSKI, 5, wide=True)
+    assert wide.columns.tolist() == ["date"]
+
+
+@responses.activate
+def test_data_by_unit_polars_and_no_measure(client):
+    """A value without a measure id or flag still parses; polars works."""
+    payload = {
+        "totalRecords": 1,
+        "unitId": KRAKOWSKI,
+        "unitName": "SUBREGION KRAKOWSKI",
+        "results": [{"id": 5, "values": [{"year": "2024", "val": 1.5}]}],
+    }
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}", payload, params=_by_unit_params([5], years=())
+    )
+    frame = client.data_by_unit(KRAKOWSKI, [5], as_polars=True)
+    assert frame["value"].to_list() == [1.5]
+    assert frame["attr_id"].to_list() == [None]
+
+
+def test_var_ids():
+    """Variable ids are validated and de-duplicated."""
+    assert _var_ids("1, 2,1") == [1, 2]
+    assert _var_ids((3, "4")) == [3, 4]
+    with pytest.raises(ValueError, match="whole numbers"):
+        _var_ids("a")
+    with pytest.raises(ValueError, match="at least one"):
+        _var_ids([])
+
+
+def test_frame_helpers_on_empty():
+    """The column helpers leave an empty frame alone."""
+    assert _with_name(_frame([])).empty
+    assert _with_teryt(_frame([])).empty
+
+
+# -- cache -----------------------------------------------------------------------
+
+
+@responses.activate
+def test_no_cache_by_default(client):
+    """Without a cache every call asks the API."""
+    route = add_route("levels", "levels", params=query())
+    client.levels()
+    client.levels()
+    assert route.call_count == 2
+
+
+@responses.activate
+def test_opt_in_cache(tmp_path, caplog):
+    """With ``cache_dir`` the second call is a cache hit."""
+    route = add_route("levels", "levels", params=query())
+    client = BDLClient(cache_dir=tmp_path / "cache")
+    with caplog.at_level(logging.DEBUG, logger="gusbdl"):
+        client.levels()
+        client.levels()
+    assert route.call_count == 1
+    assert "Cache hit" in caplog.text

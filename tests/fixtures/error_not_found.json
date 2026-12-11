@@ -1,0 +1,11 @@
+{
+  "errors": [
+    {
+      "errorResult": "The resource does not exist",
+      "errorReason": "The resource with the given ID was not found",
+      "errorSolution": "Please check the correctness of the resource ID",
+      "errorCode": 3,
+      "errorHelp": "https://bdl.stat.gov.pl/api/v1/help/code/3?lang=en"
+    }
+  ]
+}
