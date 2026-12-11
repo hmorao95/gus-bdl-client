@@ -1,10 +1,10 @@
-"""Tests for the public helpers: TERYT codes and year arguments."""
+"""Tests for the code helpers: TERYT codes, year arguments and attribute flags."""
 
 from __future__ import annotations
 
 import pytest
 
-from gusbdl import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
+from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
 
 
 @pytest.mark.parametrize(

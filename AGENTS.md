@@ -17,13 +17,16 @@ Layout:
 
 - `src/gusbdl/`: the package.
   - `client.py`: `BDLClient`, the whole HTTP and data layer (the `_get` choke
-    point, paging, frames), the limits, the attribute table, `teryt_code` and
-    `parse_years`.
+    point, paging, frames) and the limits.
+  - `codes.py`: pure helpers, no HTTP: the attribute table
+    (`ATTRIBUTES`, `MISSING_ATTRIBUTES`), the territorial `LEVELS`,
+    `teryt_code` and `parse_years`.
   - `exceptions.py`: `BDLError` and its subclasses.
-  - `__main__.py`: the Fire CLI (`BDLCLI`; `main`, which returns the command's
-    value for callers and tests; `cli`, the console-script entry point, which
-    returns `None` so a successful command exits 0 and switches redirected
-    stdout/stderr to UTF-8); also enables `python -m gusbdl`.
+  - `cli.py`: the Fire CLI (`BDLCLI`; `main`, which returns the command's
+    value for callers and tests; `cli`, the console-script entry point
+    (`gusbdl.cli:cli`), which returns `None` so a successful command exits 0
+    and switches redirected stdout/stderr to UTF-8).
+  - `__main__.py`: only runs `cli()`, for `python -m gusbdl`.
   - `__init__.py`: re-exports the public API; `py.typed` marks it typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds real answers
   recorded on 2026-12-11 and a few synthetic ones (see its `NOTICE.md`).
@@ -198,7 +201,7 @@ them generically.
   Data calls also need `add_measures()`.
 - `last_page()` drops a page's `next` link; tests edit `load()`ed fixtures in
   memory for other cases.
-- CLI tests drive `gusbdl.__main__.main([...])` with an argv list.
+- CLI tests drive `gusbdl.cli.main([...])` with an argv list.
 - Autouse fixtures patch wrapkit's sleeps, reset the shared throttle, clear
   `GUS_BDL_CLIENT_ID` and point the home directory (cache, daily ledger) at a
   temporary folder.

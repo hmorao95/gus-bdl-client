@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout (`cli.py`, `client.py`,
+  `exceptions.py`, `codes.py`): the Fire CLI (`BDLCLI`, `main`, `cli`) moved
+  from `__main__.py` to `cli.py`, and the pure helpers (`teryt_code`,
+  `parse_years`, `ATTRIBUTES`, `MISSING_ATTRIBUTES`, `LEVELS`) from
+  `client.py` to the new `codes.py`; `tests/test_helpers.py` is now
+  `tests/test_codes.py`. The console script now targets `gusbdl.cli:cli`.
+  Public imports from `gusbdl` are unchanged.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

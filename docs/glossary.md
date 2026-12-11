@@ -33,7 +33,7 @@ TERYT
 attribute
   The flag (`attrId`) that qualifies each BDL value: a plain value,
   preliminary, confidential, not yet available, a methodological change and so
-  on. See {py:data}`~gusbdl.client.ATTRIBUTES`.
+  on. See {py:data}`~gusbdl.codes.ATTRIBUTES`.
 
 aggregate
   An aggregation level of the data, such as all gminas or urban gminas only
