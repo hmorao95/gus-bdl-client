@@ -84,6 +84,14 @@ uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 uv lock --check
 ```
 
+The pre-commit hooks run most of these checks too. Run them with
+`uvx pre-commit run --all-files`, or `uvx pre-commit install` once to run them
+on every commit. Every hook is pinned to a commit SHA; ruff and codespell match
+the versions in `uv.lock`. Besides ruff, codespell, mypy, ty and the file
+checks, they run validate-pyproject, uv-lock (the lockfile is current), zizmor
+and actionlint (workflow security and correctness) and check-github-workflows
+(the workflow schema).
+
 `docs/usage.md` mirrors the README from "Usage" to "Errors": keep them in
 step. Do not weaken the gate to make it pass. Fix the code, or if a rule is
 genuinely wrong for a line, add a narrowly-scoped ignore with a comment.
@@ -111,6 +119,36 @@ Polish words that codespell mistakes for typos go in
 - **Frames**: list methods return the API's fields as snake_case columns
   (lists joined with ", "); data methods return the tidy shape
   (`TIDY_DIMS`), with `teryt` and the attribute flags.
+
+## Writing for human readers
+
+Code comments, docstrings, the docs, changelog entries, commit messages and PR
+descriptions are read later by someone who was not in the session that wrote
+them. Write for that person.
+
+- Base what you write on the final code and on facts you have checked. Start
+  with the behaviour a user sees, or the problem being fixed, then explain the
+  implementation. Use the real names of functions, files and parameters.
+- Leave out discarded alternatives, intermediate edits, which tools or local
+  commands were run, branch or draft status and the history of the session,
+  unless the reader needs them.
+- A PR description says what changed and why. Don't list the checks CI already
+  runs; add what a reviewer cannot see in CI, such as a run against the live
+  API or a decision about the data terms.
+- Keep existing comments that are still useful; change them only when your
+  change makes them wrong.
+- Before finishing, reread each text you changed as someone without the
+  session's context.
+
+## Code review
+
+- Be thorough. Report bugs, regressions, missing or weak tests, unclear code,
+  needless complexity and departures from this guide.
+- Number the findings, order them from most to least severe, give the file and
+  line of each and mark each one blocking or non-blocking.
+- Review the change: don't report unrelated problems that were already there.
+  The rules in this guide that only concern an agent's workflow don't apply to
+  human authors.
 
 ## The API, as found
 
@@ -205,7 +243,8 @@ them generically.
 - Autouse fixtures patch wrapkit's sleeps, reset the shared throttle, clear
   `GUS_BDL_CLIENT_ID` and point the home directory (cache, daily ledger) at a
   temporary folder.
-- `uv run pytest -m live` runs the live smoke test (two requests).
+- The live smoke test is marked `live`: `uv run pytest` deselects it, and
+  `uv run pytest -m live` runs it (two requests).
 
 ## Dependencies
 
@@ -232,4 +271,6 @@ wheel leave `tests/` out).
 - Publishing a GitHub release runs `.github/workflows/publish.yml` (no manual
   trigger): it checks that the tag, `pyproject`, `CITATION` and
   `__version__` agree, then `uv build` and `uv publish` through PyPI Trusted
-  Publishing in the `pypi` environment. Actions are pinned to commit SHAs.
+  Publishing in the `pypi` environment. Actions are pinned to commit SHAs;
+  Dependabot keeps them current, proposing a release once it is seven days old
+  (`cooldown` in `.github/dependabot.yml`).

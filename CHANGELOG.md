@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `client.py` to the new `codes.py`; `tests/test_helpers.py` is now
   `tests/test_codes.py`. The console script now targets `gusbdl.cli:cli`.
   Public imports from `gusbdl` are unchanged.
+- Pre-commit hooks are pinned to commit SHAs (ruff and codespell at the
+  versions in `uv.lock`) and now also run validate-pyproject, uv-lock, zizmor,
+  actionlint and check-github-workflows.
+- `.gitattributes` stores text files with LF endings; an `.editorconfig` and a
+  pull request template were added.
+
+### Security
+
+- The workflows no longer keep the GitHub token in the checkout
+  (`persist-credentials: false`), and Dependabot waits seven days after a
+  release before proposing it (`cooldown`).
 
 ## [0.1.0] - 2026-12-11
 
