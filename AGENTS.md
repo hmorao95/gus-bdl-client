@@ -35,7 +35,7 @@ Layout:
 - `examples/`: runnable examples (they call the live API).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.5,<0.6`): the package logger, `RedactFilter` and CLI
+from PyPI (`wrapkit>=0.6,<0.7`): the package logger, `RedactFilter` and CLI
 logging, the CLI runner (`wrapkit.cli.run`) with `as_text` and `resolve_out`,
 the disk cache, retries, the throttle with its daily ledger, the User-Agent,
 the tidy shape (`tidy_frame`, `empty_tidy`), `snake`, polars conversion and
