@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
-import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import responses
-import wrapkit.http
 from responses import matchers
+from wrapkit.testing import cli_logger_fixture
 
 from gusbdl import BDLClient
 from gusbdl.cli import _CLI_HANDLER_FLAG
@@ -26,6 +23,9 @@ from gusbdl.client import CLIENT_ID_ENV
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+# wrapkit's fixtures: fresh throttles, recorded sleeps, an isolated home.
+pytest_plugins = ["wrapkit.testing"]
 
 # Root URL every mocked ``responses`` route is registered against.
 BASE = "https://bdl.stat.gov.pl/api/v1"
@@ -145,46 +145,22 @@ def client() -> Iterator[BDLClient]:
 
 
 @pytest.fixture(autouse=True)
-def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point the home directory at a temporary folder and clear the API key.
+def _isolated(
+    isolated_home: Path,
+    wrapkit_fresh_throttles: None,
+    wrapkit_sleeps: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Isolate every test from the machine, the clock and the other tests.
 
-    ``DEFAULT_CACHE_DIR`` means ``~/.cache/gusbdl`` and the throttle keeps its
-    daily ledger under ``~/.cache/wrapkit``: tests must not touch the real
-    home directory, nor pick up a real key from the environment.
+    ``DEFAULT_CACHE_DIR`` means ``~/.cache/gusbdl``, so the home directory is
+    a temporary folder; the throttles start with a fresh history and keep
+    their daily ledgers in the test's folder; wrapkit's throttle and retry
+    sleeps are recorded instead of slept; and a real key in the environment
+    is not picked up.
     """
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv(CLIENT_ID_ENV, raising=False)
 
 
-@pytest.fixture(autouse=True)
-def _reset_package_logger() -> Iterator[None]:
-    """Undo any CLI logging setup a test made, so tests stay independent."""
-    yield
-    log = logging.getLogger("gusbdl")
-    for handler in list(log.handlers):
-        if getattr(handler, _CLI_HANDLER_FLAG, False):
-            log.removeHandler(handler)
-            handler.close()
-    log.setLevel(logging.NOTSET)
-
-
-@pytest.fixture(autouse=True)
-def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Record wrapkit's throttle and retry sleeps instead of sleeping.
-
-    The throttle's request history is shared per key across clients, so it
-    is also cleared, letting each test start with a fresh budget.
-
-    Returns:
-        The seconds each sleep asked for, in order.
-    """
-    recorded: list[float] = []
-    fake_time = SimpleNamespace(
-        sleep=recorded.append, monotonic=time.monotonic, time=time.time
-    )
-    monkeypatch.setattr(wrapkit.http, "time", fake_time)
-    monkeypatch.setattr(wrapkit.http, "_SHARED", {})
-    return recorded
+# Undo any CLI logging setup a test made, so tests stay independent.
+_reset_cli_logger = cli_logger_fixture("gusbdl", _CLI_HANDLER_FLAG)

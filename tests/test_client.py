@@ -78,6 +78,23 @@ def test_too_fast_is_refused():
         BDLClient(requests_per_second=1.0)
 
 
+def test_key_rules(monkeypatch):
+    """An empty client_id ignores the environment; a blank key is no key."""
+    monkeypatch.setenv(CLIENT_ID_ENV, FAKE_ID)
+    assert not BDLClient(client_id="").registered
+    assert BDLClient(client_id=f"  {FAKE_ID} ")._api_key == FAKE_ID
+    monkeypatch.setenv(CLIENT_ID_ENV, "   ")
+    assert not BDLClient().registered
+
+
+def test_registered_rate():
+    """With a key the client may go as fast as the registered limit."""
+    with pytest.raises(RateLimitError):
+        BDLClient(requests_per_second=0.5)
+    client = BDLClient(client_id=FAKE_ID, requests_per_second=0.5)
+    assert client._throttle.interval == pytest.approx(2.0)
+
+
 def test_close_keeps_a_callers_session():
     """A session passed in is not closed by the client."""
     session = requests.Session()
@@ -111,13 +128,33 @@ def test_anonymous_sends_no_key(client):
 
 
 @responses.activate
-def test_throttle_spaces_requests(client, sleeps):
+def test_own_user_agent_and_encoded_log_line(caplog):
+    """The client's User-Agent wins over a session's; the query is logged encoded."""
+    route = add_route(
+        "subjects/search",
+        "synthetic_subjects_g7",
+        params=query([("name", "ludność")], page=0),
+    )
+    session = requests.Session()
+    session.headers["User-Agent"] = "custom/1.0"
+    client = BDLClient(session=session, client_id="")
+    with caplog.at_level(logging.DEBUG, logger="gusbdl"):
+        client.search_subjects("ludność")
+    assert route.calls[0].request.headers["User-Agent"] == USER_AGENT
+    assert (
+        "GET subjects/search name=ludno%C5%9B%C4%87&page-size=100&page=0"
+        "&format=json&lang=en" in caplog.text
+    )
+
+
+@responses.activate
+def test_throttle_spaces_requests(client, wrapkit_sleeps):
     """Consecutive requests wait for the anonymous spacing (9 s)."""
     add_route("levels", "levels", params=query())
     client.levels()
     client.levels()
-    assert sleeps
-    assert sleeps[-1] == pytest.approx(9.0, abs=0.5)
+    assert wrapkit_sleeps
+    assert wrapkit_sleeps[-1] == pytest.approx(9.0, abs=0.5)
 
 
 # -- errors --------------------------------------------------------------------
@@ -702,3 +739,14 @@ def test_opt_in_cache(tmp_path, caplog):
         client.levels()
     assert route.call_count == 1
     assert "Cache hit" in caplog.text
+
+
+@responses.activate
+def test_cache_keeps_only_json_objects(tmp_path):
+    """An answer that is not a JSON object is refused and never cached."""
+    route = add_route("levels", [1, 2])
+    client = BDLClient(cache_dir=tmp_path / "cache")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="expected a JSON object"):
+            client.levels()
+    assert route.call_count == 2

@@ -16,8 +16,12 @@ as tidy or wide pandas/polars frames, with a python-fire CLI.
 Layout:
 
 - `src/gusbdl/`: the package.
-  - `client.py`: `BDLClient`, the whole HTTP and data layer (the `_get` choke
-    point, paging, frames) and the limits.
+  - `client.py`: `BDLClient`, a subclass of wrapkit's `BaseClient` (which
+    brings the session, `close` and `with`, the User-Agent, timeout, retries,
+    the throttle, the `X-ClientId` key header and its masking, and the opt-in
+    cache), with the BDL's own parts declared as settings and hooks
+    (`_rate_limit`, `_throttle_key`, `_repr_fields`, `_announce`, `_check`),
+    the `_get` choke point, paging, frames and the limits.
   - `codes.py`: pure helpers, no HTTP: the attribute table
     (`ATTRIBUTES`, `MISSING_ATTRIBUTES`), the territorial `LEVELS`,
     `teryt_code` and `parse_years`.
@@ -35,7 +39,8 @@ Layout:
 - `examples/`: runnable examples (they call the live API).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.6,<0.7`): the package logger, `RedactFilter` and CLI
+from PyPI (`wrapkit>=0.7,<0.8`): the client base class
+(`wrapkit.client.BaseClient`), the package logger, `RedactFilter` and CLI
 logging, the CLI runner (`wrapkit.cli.run`) with `as_text` and `resolve_out`,
 the disk cache, retries, the throttle with its daily ledger, the User-Agent,
 the tidy shape (`tidy_frame`, `empty_tidy`), `snake`, polars conversion and
@@ -107,11 +112,16 @@ Polish words that codespell mistakes for typos go in
   `BDLHTTPError` (other refusals, with the API's `errorCode`),
   `QuotaExceededError` (429), `BlockedError` (an HTML page). A malformed
   success answer is a `ValueError`.
-- **HTTP**: every request goes through `BDLClient._get`: cache lookup,
-  `get_with_retries` with the shared `Throttle` and `RETRY_POLICY` (5xx and
-  transport errors only; never 429), HTML check, error mapping, cache store
-  (successes only). `format=json` and `lang` are appended to every query.
-  Paged requests go through `_paged` (`page-size=100`).
+- **HTTP**: every request goes through `BDLClient._get`, which adds
+  `format=json`, `lang` and `Accept` and calls `BaseClient._send`: cache
+  lookup, retries with the shared `Throttle` and `RETRY_POLICY` (5xx and
+  transport errors only; never 429), then `BDLClient._check` (HTML check,
+  error mapping, JSON-object check), then the cache store, so only JSON
+  objects are cached. The base class adds the User-Agent
+  (`force_user_agent`: even through a caller's session) and the key as the
+  `X-ClientId` header (`key_header`). The key decides the limit: `_rate_limit`
+  and `_throttle_key` pick the registered or anonymous one. Paged requests go
+  through `_paged` (`page-size=100`).
 - **Limits**: `ANONYMOUS_LIMIT` / `REGISTERED_LIMIT` encode the published
   limits (see below). Do not loosen them; never add code that waits out a
   multi-hour 429 or tries to get past an HTML challenge.
@@ -240,9 +250,12 @@ them generically.
 - `last_page()` drops a page's `next` link; tests edit `load()`ed fixtures in
   memory for other cases.
 - CLI tests drive `gusbdl.cli.main([...])` with an argv list.
-- Autouse fixtures patch wrapkit's sleeps, reset the shared throttle, clear
-  `GUS_BDL_CLIENT_ID` and point the home directory (cache, daily ledger) at a
-  temporary folder.
+- `tests/conftest.py` loads `wrapkit.testing` (`pytest_plugins`); its
+  autouse fixture turns on `wrapkit_sleeps` (sleeps recorded, not slept; the
+  clock moves only by them), `wrapkit_fresh_throttles` (fresh throttle
+  history, daily ledgers in the test's folder) and `isolated_home` (the
+  default cache under a temporary home), and clears `GUS_BDL_CLIENT_ID`;
+  `cli_logger_fixture` undoes any CLI logging setup after each test.
 - The live smoke test is marked `live`: `uv run pytest` deselects it, and
   `uv run pytest -m live` runs it (two requests).
 
