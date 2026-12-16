@@ -11,22 +11,21 @@ TERYT codes and the BDL's attribute flags, or as a wide pivot.
 
 from __future__ import annotations
 
-import os
 import re
 from importlib import metadata
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 from urllib.parse import urlencode
 
 import pandas as pd
-import requests
-from wrapkit.cache import DiskCache, resolve_cache_dir
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.frames import empty_tidy, snake, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, user_agent
-from wrapkit.log import RedactFilter, package_logger
+from wrapkit.http import RateLimit, RetryPolicy, user_agent
+from wrapkit.log import package_logger
 
 from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
 from gusbdl.exceptions import (
+    BDLError,
     BDLHTTPError,
     BlockedError,
     NotFoundError,
@@ -35,9 +34,9 @@ from gusbdl.exceptions import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from typing import Self
 
     import polars as pl
+    import requests
     from wrapkit.cache import CacheDir
 
 DEFAULT_BASE_URL = "https://bdl.stat.gov.pl/api/v1"
@@ -104,10 +103,6 @@ TIDY_DIMS = (
 # attaches a handler.
 _log = package_logger("gusbdl")
 
-# The API key travels in a header, never in a URL; it is still registered with
-# this filter, so it is masked should any log line or error message quote it.
-_redact = RedactFilter().install("gusbdl")
-
 # The Retry-After the API sends with HTTP 429: "21724 sec".
 _SECONDS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)?\s*$", re.IGNORECASE)
 
@@ -124,8 +119,12 @@ USER_AGENT = user_agent(
 )
 
 
-class BDLClient:  # ruff: ignore[too-many-public-methods] - one method per API resource
+class BDLClient(BaseClient):
     """A thin, typed wrapper over the GUS Local Data Bank (BDL) API.
+
+    The session, User-Agent, timeout, retries, the ``X-ClientId`` key header
+    with its masking, the throttle and the opt-in cache come from
+    :class:`wrapkit.client.BaseClient`.
 
     Example:
         >>> client = BDLClient()
@@ -139,6 +138,21 @@ class BDLClient:  # ruff: ignore[too-many-public-methods] - one method per API r
         with BDLClient(lang="pl") as client:
             client.search_variables("ludność")
     """
+
+    distribution = "gus-bdl-client"
+    project_url = "https://github.com/hmorao95/gus-bdl-client"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = DEFAULT_TIMEOUT
+    retry_policy = RETRY_POLICY
+    logger = _log
+    error_class = BDLError
+    key_env = CLIENT_ID_ENV
+    key_header = "X-ClientId"
+    default_cache_ttl = DEFAULT_CACHE_TTL
+    # The client's User-Agent is sent even through a caller's session.
+    force_user_agent = True
+    # The limit and the throttle key depend on the key: see _rate_limit and
+    # _throttle_key.
 
     def __init__(  # ruff: ignore[too-many-parameters] - keyword-only configuration
         self,
@@ -185,57 +199,104 @@ class BDLClient:  # ruff: ignore[too-many-public-methods] - one method per API r
             msg = f"lang must be one of {', '.join(LANGUAGES)}, got {lang!r}."
             raise ValueError(msg)
         self.lang = language
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
-        key = client_id if client_id is not None else os.environ.get(CLIENT_ID_ENV)
-        self._client_id = (key or "").strip() or None
-        _redact.register(self._client_id)
-        self._session = session or requests.Session()
-        self._owns_session = session is None
-        # One throttle per limit, shared by every client in the process; the
-        # key names the limit, not the API key, so no secret reaches the name
-        # of the daily ledger file.
-        registered = self._client_id is not None
-        self.limit = REGISTERED_LIMIT if registered else ANONYMOUS_LIMIT
-        self._throttle = Throttle(
-            requests_per_second,
-            _log,
-            limit=self.limit,
-            key="bdl.stat.gov.pl-registered" if registered else "bdl.stat.gov.pl",
+        super().__init__(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            session=session,
+            api_key=client_id,
+            requests_per_second=requests_per_second,
+            cache_dir=cache_dir,
+            cache_ttl=cache_ttl,
         )
-        self._cache = DiskCache(
-            resolve_cache_dir(cache_dir, "gusbdl"), cache_ttl, logger=_log
-        )
+        self.limit = self._rate_limit()
         # Measure (unit of measurement) names by id, fetched once on demand.
         self._measures: dict[int, str] | None = None
 
     @property
     def registered(self) -> bool:
         """Whether the client sends an API key (and so uses the higher limits)."""
-        return self._client_id is not None
+        return self._api_key is not None
 
-    def __repr__(self) -> str:
-        """Describe the client without its API key.
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """Return what ``repr`` shows: the language and whether a key is set.
 
         Returns:
-            The class name, language and whether a key is set.
+            ``lang`` and ``registered``, never the key.
         """
-        return f"BDLClient(lang={self.lang!r}, registered={self.registered})"
-
-    def __enter__(self) -> Self:
-        """Return ``self`` for use in a ``with`` block."""
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        """Close the session on context-manager exit."""
-        self.close()
-
-    def close(self) -> None:
-        """Close the underlying HTTP session if this client created it."""
-        if self._owns_session:
-            self._session.close()
+        return {"lang": self.lang, "registered": self.registered}
 
     # -- low-level ---------------------------------------------------------
+
+    @override
+    def _rate_limit(self) -> RateLimit:
+        """Return the limit for this client: the registered one with a key.
+
+        Returns:
+            :data:`REGISTERED_LIMIT` or :data:`ANONYMOUS_LIMIT`.
+        """
+        return REGISTERED_LIMIT if self.registered else ANONYMOUS_LIMIT
+
+    @override
+    def _throttle_key(self) -> str:
+        """Return the key the throttle shares its history under.
+
+        One throttle per limit, shared by every client in the process; the
+        key names the limit, not the API key, so no secret reaches the name
+        of the daily ledger file.
+
+        Returns:
+            ``"bdl.stat.gov.pl-registered"`` with a key, else
+            ``"bdl.stat.gov.pl"``.
+        """
+        return "bdl.stat.gov.pl-registered" if self.registered else "bdl.stat.gov.pl"
+
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
+        """Log a request at DEBUG: method, path and the URL-encoded query.
+
+        Args:
+            method: The HTTP method.
+            label: The request's path.
+            pairs: Its query parameters (the key is a header, never here).
+            body: The request body (none: every request is a GET).
+        """
+        del body
+        self.logger.debug("%s %s %s", method, label, urlencode(pairs))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """Refuse an answer that is not a JSON object, with the package's errors.
+
+        An HTML page raises :class:`BlockedError` and an error status
+        :class:`QuotaExceededError` (429), :class:`NotFoundError` (404) or
+        :class:`BDLHTTPError`. This runs on every answer from the network,
+        before the opt-in cache stores it, so only JSON objects are cached.
+
+        Args:
+            resp: The answer.
+            label: The request's path (unused: the messages quote the URL).
+
+        Raises:
+            ValueError: If a success answer is not a JSON object.
+        """
+        _check_not_html(resp)
+        if not resp.ok:
+            _raise_for_error(resp)
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            msg = f"BDL answered {resp.url} with a body that is not JSON."
+            raise ValueError(msg) from exc
+        if not isinstance(payload, dict):
+            msg = f"Unexpected BDL answer from {resp.url}: expected a JSON object."
+            raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - a malformed answer is a ValueError, as elsewhere
 
     def _get(self, path: str, params: list[tuple[str, str]] | None = None) -> Any:
         """Perform a GET request (or read the cache) and return the JSON object.
@@ -250,41 +311,10 @@ class BDLClient:  # ruff: ignore[too-many-public-methods] - one method per API r
 
         Raises:
             ValueError: If a success answer is not a JSON object.
-        """
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _check
         query = [*(params or []), ("format", "json"), ("lang", self.lang)]
-        hit, cached = self._cache.get(path, query)
-        if hit:
-            return cached
-        url = f"{self.base_url}/{path}"
-        _log.debug("GET %s %s", path, urlencode(query))
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-        if self._client_id:
-            headers["X-ClientId"] = self._client_id
-        response = get_with_retries(
-            self._session,
-            url,
-            policy=RETRY_POLICY,
-            throttle=self._throttle,
-            logger=_log,
-            label=path,
-            params=query,
-            headers=headers,
-            timeout=self.timeout,
-        )
-        response.encoding = "utf-8"
-        _check_not_html(response)
-        if not response.ok:
-            _raise_for_error(response)
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            msg = f"BDL answered {response.url} with a body that is not JSON."
-            raise ValueError(msg) from exc
-        if not isinstance(payload, dict):
-            msg = f"Unexpected BDL answer from {response.url}: expected a JSON object."
-            raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - a malformed answer is a ValueError, as elsewhere
-        self._cache.put(path, query, payload)
-        return payload
+        headers = {"Accept": "application/json"}
+        return self._send("GET", path, params=query, headers=headers, cache=True).json()
 
     def _paged(
         self, path: str, params: list[tuple[str, str]] | None = None

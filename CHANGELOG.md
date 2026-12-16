@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `BDLClient` is built on wrapkit's `BaseClient`, which now provides the
+  session handling (`close`, `with`), User-Agent, timeout, retries, the
+  throttle, the `X-ClientId` key header with its masking, and the opt-in
+  cache; this requires wrapkit 0.7 (`wrapkit>=0.7,<0.8`). The constructor,
+  methods, return values, exceptions and their messages, `repr` and the CLI
+  are unchanged. Small differences: the client gains a `session` property
+  and `user_agent` and `retries` attributes; a transport error is re-raised
+  as a copy of the same type, with any key masked and without its chained
+  cause; the DEBUG request line is also logged for a cache hit, and the
+  cache-hit line names the full URL instead of the path; and cache entries
+  now hold the whole answer (status, headers without cookies, and body)
+  under a key that includes the base URL, so entries written by earlier
+  versions are not read.
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
   workbook under it.
