@@ -1,10 +1,15 @@
-"""Tests for the code helpers: TERYT codes, year arguments and attribute flags."""
+"""This module tests the code helpers: TERYT codes, year arguments and attribute flags."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For parametrize and raises
 
-from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
+from gusbdl.codes import (
+    ATTRIBUTES,  # For the attribute table
+    MISSING_ATTRIBUTES,  # For the not-available flags
+    parse_years,  # For the year parser
+    teryt_code,  # For the TERYT helper
+)
 
 
 @pytest.mark.parametrize(
@@ -22,7 +27,7 @@ from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
     ],
 )
 def test_teryt_code(unit_id, expected):
-    """The TERYT code follows the unit's level."""
+    """This function checks that the TERYT code follows the unit's level."""
     assert teryt_code(unit_id) == expected
 
 
@@ -39,18 +44,18 @@ def test_teryt_code(unit_id, expected):
     ],
 )
 def test_parse_years(years, expected):
-    """Years come as a number, text, a range or an iterable."""
+    """This function checks that years come as a number, text, a range or an iterable."""
     assert parse_years(years) == expected
 
 
 @pytest.mark.parametrize("bad", ["20", "2024-2020", ["x"], "2020;2021"])
 def test_parse_years_rejects(bad):
-    """Anything but four-digit years, or a backward range, is refused."""
+    """This function checks that anything but four-digit years, or a backward range, is refused."""
     with pytest.raises(ValueError, match=r"(?i)year"):
         parse_years(bad)
 
 
 def test_missing_attributes_are_known():
-    """Every not-available flag is in the attribute table."""
+    """This function checks that every not-available flag is in the attribute table."""
     assert ATTRIBUTES.keys() >= MISSING_ATTRIBUTES
     assert ATTRIBUTES[4][0] == "x"

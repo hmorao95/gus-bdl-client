@@ -1,4 +1,5 @@
-"""HTTP client for the Statistics Poland (GUS) Local Data Bank (BDL) API.
+"""
+This module provides the HTTP client for the Statistics Poland (GUS) Local Data Bank (BDL) API.
 
 The public entry point is :class:`BDLClient`. It wraps the JSON API at
 ``https://bdl.stat.gov.pl/api/v1``: the subject tree, variables, territorial
@@ -9,35 +10,54 @@ tidy long shape shared with the author's other wrappers, with unit names,
 TERYT codes and the BDL's attribute flags, or as a wide pivot.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re
-from importlib import metadata
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-from urllib.parse import urlencode
+import re  # For the Retry-After pattern
+from importlib import metadata  # For the installed version in the User-Agent
+from typing import (
+    TYPE_CHECKING,  # For type-only imports
+    Any,  # For untyped JSON values
+    Literal,  # For the frame shape options
+    overload,  # For the typed data overloads
+    override,  # For marking BaseClient hook overrides
+)
+from urllib.parse import urlencode  # For encoding the logged query
 
-import pandas as pd
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.frames import empty_tidy, snake, tidy_frame
-from wrapkit.http import RateLimit, RetryPolicy, user_agent
-from wrapkit.log import package_logger
+import pandas as pd  # For building and pivoting DataFrames
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For converting results to polars
+from wrapkit.frames import (
+    empty_tidy,  # For the empty tidy frame
+    snake,  # For snake_case columns
+    tidy_frame,  # For the shared tidy shape
+)
+from wrapkit.http import (
+    RateLimit,  # For the request limits
+    RetryPolicy,  # For the retry rules
+    user_agent,  # For the User-Agent string
+)
+from wrapkit.log import package_logger  # For the package logger
 
-from gusbdl.codes import ATTRIBUTES, MISSING_ATTRIBUTES, parse_years, teryt_code
+from gusbdl.codes import (
+    ATTRIBUTES,  # For flag symbols
+    MISSING_ATTRIBUTES,  # For not-available flags
+    parse_years,  # For year arguments
+    teryt_code,  # For TERYT codes
+)
 from gusbdl.exceptions import (
-    BDLError,
-    BDLHTTPError,
-    BlockedError,
-    NotFoundError,
-    QuotaExceededError,
+    BDLError,  # For the client's error class
+    BDLHTTPError,  # For non-success answers
+    BlockedError,  # For HTML answers instead of JSON
+    NotFoundError,  # For unknown subjects, variables and units
+    QuotaExceededError,  # For used-up request quotas
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable  # For the iterable argument type hints
 
-    import polars as pl
-    import requests
-    from wrapkit.cache import CacheDir
+    import polars as pl  # For the polars DataFrame type hint
+    import requests  # For the session and response type hints
+    from wrapkit.cache import CacheDir  # For the cache folder type hint
 
 DEFAULT_BASE_URL = "https://bdl.stat.gov.pl/api/v1"
 DEFAULT_TIMEOUT = 60.0
@@ -120,7 +140,8 @@ USER_AGENT = user_agent(
 
 
 class BDLClient(BaseClient):
-    """A thin, typed wrapper over the GUS Local Data Bank (BDL) API.
+    """
+    This class is a thin, typed wrapper over the GUS Local Data Bank (BDL) API.
 
     The session, User-Agent, timeout, retries, the ``X-ClientId`` key header
     with its masking, the throttle and the opt-in cache come from
@@ -166,7 +187,8 @@ class BDLClient(BaseClient):
         cache_dir: CacheDir = None,
         cache_ttl: float = DEFAULT_CACHE_TTL,
     ) -> None:
-        """Configure the client.
+        """
+        This method configures the client.
 
         Args:
             lang: Language of names and labels, ``"en"`` (default) or ``"pl"``
@@ -214,12 +236,13 @@ class BDLClient(BaseClient):
 
     @property
     def registered(self) -> bool:
-        """Whether the client sends an API key (and so uses the higher limits)."""
+        """This method tells whether the client sends an API key (and so uses the higher limits)."""
         return self._api_key is not None
 
     @override
     def _repr_fields(self) -> dict[str, object]:
-        """Return what ``repr`` shows: the language and whether a key is set.
+        """
+        This method returns what ``repr`` shows: the language and whether a key is set.
 
         Returns:
             ``lang`` and ``registered``, never the key.
@@ -230,7 +253,8 @@ class BDLClient(BaseClient):
 
     @override
     def _rate_limit(self) -> RateLimit:
-        """Return the limit for this client: the registered one with a key.
+        """
+        This method returns the limit for this client: the registered one with a key.
 
         Returns:
             :data:`REGISTERED_LIMIT` or :data:`ANONYMOUS_LIMIT`.
@@ -239,7 +263,8 @@ class BDLClient(BaseClient):
 
     @override
     def _throttle_key(self) -> str:
-        """Return the key the throttle shares its history under.
+        """
+        This method returns the key the throttle shares its history under.
 
         One throttle per limit, shared by every client in the process; the
         key names the limit, not the API key, so no secret reaches the name
@@ -259,7 +284,8 @@ class BDLClient(BaseClient):
         pairs: list[tuple[str, Any]],
         body: object = None,
     ) -> None:
-        """Log a request at DEBUG: method, path and the URL-encoded query.
+        """
+        This method logs a request at DEBUG: method, path and the URL-encoded query.
 
         Args:
             method: The HTTP method.
@@ -272,7 +298,8 @@ class BDLClient(BaseClient):
 
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
-        """Refuse an answer that is not a JSON object, with the package's errors.
+        """
+        This method refuses an answer that is not a JSON object, with the package's errors.
 
         An HTML page raises :class:`BlockedError` and an error status
         :class:`QuotaExceededError` (429), :class:`NotFoundError` (404) or
@@ -299,7 +326,8 @@ class BDLClient(BaseClient):
             raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - a malformed answer is a ValueError, as elsewhere
 
     def _get(self, path: str, params: list[tuple[str, str]] | None = None) -> Any:
-        """Perform a GET request (or read the cache) and return the JSON object.
+        """
+        This method performs a GET request (or reads the cache) and returns the JSON object.
 
         Args:
             path: The path below the base URL, such as ``"subjects"``.
@@ -319,7 +347,8 @@ class BDLClient(BaseClient):
     def _paged(
         self, path: str, params: list[tuple[str, str]] | None = None
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Fetch every page of a paged request.
+        """
+        This method fetches every page of a paged request.
 
         Pages of :data:`PAGE_SIZE` records are requested until the answer has
         no ``next`` link, an empty page comes back, or ``totalRecords`` are in.
@@ -361,7 +390,8 @@ class BDLClient(BaseClient):
     # -- subjects ----------------------------------------------------------
 
     def subjects(self, parent_id: str | None = None) -> pd.DataFrame:
-        """List subjects: the top level, or the children of one subject.
+        """
+        This method lists subjects: the top level, or the children of one subject.
 
         Subjects form the BDL's thematic tree: categories (``K3``), groups
         (``G7``) and subgroups (``P2137``), whose variables hold the data.
@@ -379,7 +409,8 @@ class BDLClient(BaseClient):
         return _frame(self._paged("subjects", params)[1])
 
     def search_subjects(self, name: str) -> pd.DataFrame:
-        """Find subjects whose name contains a text.
+        """
+        This method finds subjects whose name contains a text.
 
         Args:
             name: A fragment of the subject name (in the client's language).
@@ -390,7 +421,8 @@ class BDLClient(BaseClient):
         return _frame(self._paged("subjects/search", [("name", name)])[1])
 
     def subject(self, subject_id: str) -> dict[str, Any]:
-        """Fetch one subject.
+        """
+        This method fetches one subject.
 
         Args:
             subject_id: Its id, such as ``"K3"`` or ``"P2137"``.
@@ -407,7 +439,8 @@ class BDLClient(BaseClient):
     def subject_tree(
         self, subject_id: str | None = None, max_depth: int | None = None
     ) -> pd.DataFrame:
-        """Walk the subject tree below a subject (or from the top).
+        """
+        This method walks the subject tree below a subject (or from the top).
 
         Each subject with children costs one more request (more for long
         lists), and the whole tree has hundreds of subjects: at the
@@ -443,7 +476,8 @@ class BDLClient(BaseClient):
         max_depth: int | None,
         rows: list[dict[str, Any]],
     ) -> None:
-        """Append the subjects below ``parent_id`` to ``rows``, depth first.
+        """
+        This method appends the subjects below ``parent_id`` to ``rows``, depth first.
 
         Args:
             parent_id: The parent subject, or ``None`` for the top level.
@@ -466,7 +500,8 @@ class BDLClient(BaseClient):
         level: int | None = None,
         years: int | str | Iterable[int] | None = None,
     ) -> pd.DataFrame:
-        """List variables, usually those of one subgroup.
+        """
+        This method lists variables, usually those of one subgroup.
 
         Args:
             subject_id: The subject (subgroup) id, such as ``"P2137"``.
@@ -491,7 +526,8 @@ class BDLClient(BaseClient):
         level: int | None = None,
         years: int | str | Iterable[int] | None = None,
     ) -> pd.DataFrame:
-        """Find variables whose labels (``n1`` to ``n5``) contain a text.
+        """
+        This method finds variables whose labels (``n1`` to ``n5``) contain a text.
 
         Broad words match many variables ("population" matches about 1,750),
         each page of 100 a request; narrow the search with ``subject_id``,
@@ -510,7 +546,8 @@ class BDLClient(BaseClient):
         return _with_name(_frame(self._paged("variables/search", params)[1]))
 
     def variable(self, var_id: int) -> dict[str, Any]:
-        """Fetch one variable's description.
+        """
+        This method fetches one variable's description.
 
         Args:
             var_id: The variable id, such as ``72305``.
@@ -529,7 +566,8 @@ class BDLClient(BaseClient):
     def units(
         self, parent_id: str | None = None, *, level: int | None = None
     ) -> pd.DataFrame:
-        """List territorial units, by parent and/or level.
+        """
+        This method lists territorial units, by parent and/or level.
 
         Args:
             parent_id: Only the units directly below this unit.
@@ -556,7 +594,8 @@ class BDLClient(BaseClient):
         years: int | str | Iterable[int] | None = None,
         kind: str | None = None,
     ) -> pd.DataFrame:
-        """Find territorial units whose name contains a text.
+        """
+        This method finds territorial units whose name contains a text.
 
         Args:
             name: A fragment of the unit name (unit names are Polish, and
@@ -578,7 +617,8 @@ class BDLClient(BaseClient):
         return _with_teryt(_frame(self._paged("units/search", params)[1]))
 
     def unit(self, unit_id: str) -> dict[str, Any]:
-        """Fetch one territorial unit.
+        """
+        This method fetches one territorial unit.
 
         Args:
             unit_id: The 12-digit BDL unit id, such as ``"011200000000"``.
@@ -596,7 +636,8 @@ class BDLClient(BaseClient):
     # -- dictionaries ------------------------------------------------------
 
     def levels(self) -> pd.DataFrame:
-        """List the territorial levels (the API names them in Polish only).
+        """
+        This method lists the territorial levels (the API names them in Polish only).
 
         Returns:
             ``id`` and ``name``, such as ``2`` and ``"Poziom Województw"``.
@@ -604,7 +645,8 @@ class BDLClient(BaseClient):
         return _frame(_results(self._get("levels")))
 
     def attributes(self) -> pd.DataFrame:
-        """List the attribute flags that qualify each value (``attrId``).
+        """
+        This method lists the attribute flags that qualify each value (``attrId``).
 
         Returns:
             ``id``, ``name`` (what is shown: ``value``, ``0``, ``-``),
@@ -613,7 +655,8 @@ class BDLClient(BaseClient):
         return _frame(_results(self._get("attributes")))
 
     def measures(self) -> pd.DataFrame:
-        """List the units of measurement.
+        """
+        This method lists the units of measurement.
 
         Returns:
             ``id`` and ``name``, such as ``26`` and ``"person"``.
@@ -621,7 +664,8 @@ class BDLClient(BaseClient):
         return _frame(_results(self._get("measures")))
 
     def aggregates(self) -> pd.DataFrame:
-        """List the aggregation levels (``aggregate_id`` of the data requests).
+        """
+        This method lists the aggregation levels (``aggregate_id`` of the data requests).
 
         Returns:
             One row per aggregate, with ``id``, ``name`` and its other fields.
@@ -629,7 +673,8 @@ class BDLClient(BaseClient):
         return _frame(_results(self._get("aggregates")))
 
     def years(self) -> pd.DataFrame:
-        """List the years the BDL holds data for.
+        """
+        This method lists the years the BDL holds data for.
 
         Returns:
             One row per year, with ``id`` and the API's other fields.
@@ -637,7 +682,8 @@ class BDLClient(BaseClient):
         return _frame(_results(self._get("years")))
 
     def _measure_names(self) -> dict[int, str]:
-        """Return the names of the units of measurement, fetched once.
+        """
+        This method returns the names of the units of measurement, fetched once.
 
         Returns:
             Measure id to name.
@@ -689,7 +735,8 @@ class BDLClient(BaseClient):
         wide: bool = False,
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
-        """Fetch one variable for many territorial units.
+        """
+        This method fetches one variable for many territorial units.
 
         One request per 100 units (the 2,477 gminas take 25), plus one for the
         names of the units of measurement (once per client).
@@ -781,7 +828,8 @@ class BDLClient(BaseClient):
         wide: bool = False,
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
-        """Fetch several variables for one territorial unit.
+        """
+        This method fetches several variables for one territorial unit.
 
         Variables are asked for 50 at a time, plus one request for the names
         of the units of measurement (once per client).
@@ -839,7 +887,8 @@ class BDLClient(BaseClient):
         return _to_polars(frame, "gus-bdl-client") if as_polars else frame
 
     def _measure_name(self, measure_id: Any) -> str | None:
-        """Return the name of a unit of measurement, if known.
+        """
+        This method returns the name of a unit of measurement, if known.
 
         Args:
             measure_id: The ``measureUnitId`` of an answer, or ``None``.
@@ -858,7 +907,8 @@ class BDLClient(BaseClient):
 
 
 def _check_not_html(response: requests.Response) -> None:
-    """Refuse an HTML answer (a bot challenge, block or maintenance page).
+    """
+    This function refuses an HTML answer (a bot challenge, block or maintenance page).
 
     Args:
         response: The answer.
@@ -877,7 +927,8 @@ def _check_not_html(response: requests.Response) -> None:
 
 
 def _raise_for_error(response: requests.Response) -> None:
-    """Turn a non-success answer into the package's exception.
+    """
+    This function turns a non-success answer into the package's exception.
 
     The API answers errors with ``{"errors": [{"errorResult", "errorReason",
     "errorSolution", "errorCode", "errorHelp"}]}``, and a used-up quota with
@@ -910,7 +961,8 @@ def _raise_for_error(response: requests.Response) -> None:
 
 
 def _error_detail(body: Any) -> tuple[str, int | None]:
-    """Extract the message and code of an error answer.
+    """
+    This function extracts the message and code of an error answer.
 
     Args:
         body: The decoded JSON, or ``None``.
@@ -929,7 +981,8 @@ def _error_detail(body: Any) -> tuple[str, int | None]:
 
 
 def _retry_seconds(header: str | None) -> float | None:
-    """Read the API's ``Retry-After`` (``"21724 sec"`` or a plain number).
+    """
+    This function reads the API's ``Retry-After`` (``"21724 sec"`` or a plain number).
 
     Args:
         header: The header, if any.
@@ -944,7 +997,8 @@ def _retry_seconds(header: str | None) -> float | None:
 
 
 def _results(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return an answer's ``results`` list.
+    """
+    This function returns an answer's ``results`` list.
 
     Args:
         payload: The decoded answer.
@@ -963,7 +1017,8 @@ def _results(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _cell(value: Any) -> Any:
-    """Flatten a JSON value for a frame cell: lists become comma-separated text.
+    """
+    This function flattens a JSON value for a frame cell: lists become comma-separated text.
 
     Args:
         value: A field's value.
@@ -977,7 +1032,8 @@ def _cell(value: Any) -> Any:
 
 
 def _frame(results: list[dict[str, Any]]) -> pd.DataFrame:
-    """Build a frame from result objects, with snake_case column names.
+    """
+    This function builds a frame from result objects, with snake_case column names.
 
     Args:
         results: The API's objects.
@@ -990,7 +1046,8 @@ def _frame(results: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _with_name(frame: pd.DataFrame) -> pd.DataFrame:
-    """Add ``name``: a variable's labels ``n1`` to ``n5`` joined by ``" | "``.
+    """
+    This function adds ``name``: a variable's labels ``n1`` to ``n5`` joined by ``" | "``.
 
     Args:
         frame: A variables frame.
@@ -1009,7 +1066,8 @@ def _with_name(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _with_teryt(frame: pd.DataFrame) -> pd.DataFrame:
-    """Add ``teryt`` (see :func:`teryt_code`) to a units frame.
+    """
+    This function adds ``teryt`` (see :func:`teryt_code`) to a units frame.
 
     Args:
         frame: A units frame.
@@ -1028,7 +1086,8 @@ def _with_teryt(frame: pd.DataFrame) -> pd.DataFrame:
 def _variable_params(
     subject_id: str | None, level: int | None, years: int | str | Iterable[int] | None
 ) -> list[tuple[str, str]]:
-    """Build the shared filters of the variable lists.
+    """
+    This function builds the shared filters of the variable lists.
 
     Args:
         subject_id: The subject id, if any.
@@ -1048,7 +1107,8 @@ def _variable_params(
 
 
 def _var_ids(var_ids: int | str | Iterable[int | str]) -> list[int]:
-    """Turn the ``var_ids`` argument into a list of distinct ids.
+    """
+    This function turns the ``var_ids`` argument into a list of distinct ids.
 
     Args:
         var_ids: One id, a comma-separated string, or an iterable of ids.
@@ -1086,7 +1146,8 @@ def _row(
     *,
     mask_missing: bool,
 ) -> dict[str, Any]:
-    """Build one tidy row from a ``{year, val, attrId}`` triple.
+    """
+    This function builds one tidy row from a ``{year, val, attrId}`` triple.
 
     Args:
         value: The triple.
@@ -1118,7 +1179,8 @@ def _row(
 
 
 def _symbol(attr_id: int | None) -> str | None:
-    """Return the symbol of an attribute flag.
+    """
+    This function returns the symbol of an attribute flag.
 
     Args:
         attr_id: The ``attrId``, or ``None``.
@@ -1133,7 +1195,8 @@ def _symbol(attr_id: int | None) -> str | None:
 
 
 def _tidy(rows: list[dict[str, Any]]) -> pd.DataFrame:
-    """Put data rows into the tidy shape.
+    """
+    This function puts data rows into the tidy shape.
 
     Args:
         rows: Rows from :func:`_row`.
@@ -1150,7 +1213,8 @@ def _tidy(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _units_by_year(frame: pd.DataFrame) -> pd.DataFrame:
-    """Pivot a tidy frame to one row per unit and one column per year.
+    """
+    This function pivots a tidy frame to one row per unit and one column per year.
 
     Args:
         frame: A tidy frame of one variable.
@@ -1174,7 +1238,8 @@ def _units_by_year(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _variables_by_date(frame: pd.DataFrame) -> pd.DataFrame:
-    """Pivot a tidy frame to ``date`` plus one column per variable id.
+    """
+    This function pivots a tidy frame to ``date`` plus one column per variable id.
 
     Args:
         frame: A tidy frame of one unit.

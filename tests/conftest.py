@@ -1,28 +1,31 @@
-"""Shared pytest fixtures for the gusbdl test-suite.
+"""
+This module provides shared pytest fixtures for the gusbdl test-suite.
 
 ``tests/fixtures`` holds real answers of the BDL API recorded on 2026-12-11
 (content unchanged) and a few small synthetic answers (``synthetic_*``) in the
 shapes the API documents; see ``tests/fixtures/NOTICE.md``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import copy
-import json
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import copy  # For handing out fresh copies of answers
+import json  # For reading answers and encoding bodies
+from pathlib import Path  # For the fixtures folder and home paths
+from typing import TYPE_CHECKING, Any  # For type-only imports and untyped JSON values
 
-import pytest
-import responses
-from responses import matchers
-from wrapkit.testing import cli_logger_fixture
+import pytest  # For fixtures and monkeypatching
+import responses  # For registering mocked answers
+from responses import matchers  # For matching the query parameters
+from wrapkit.testing import cli_logger_fixture  # For wrapkit's CLI logger fixture
 
-from gusbdl import BDLClient
-from gusbdl.cli import _CLI_HANDLER_FLAG
-from gusbdl.client import CLIENT_ID_ENV
+from gusbdl import BDLClient  # For the client fixture
+from gusbdl.cli import (
+    _CLI_HANDLER_FLAG,  # For the CLI handler flag the logger fixture resets
+)
+from gusbdl.client import CLIENT_ID_ENV  # For the API key's environment variable name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator  # For the generator fixture type hint
 
 # wrapkit's fixtures: fresh throttles, recorded sleeps, an isolated home.
 pytest_plugins = ["wrapkit.testing"]
@@ -41,7 +44,8 @@ _CACHE: dict[str, Any] = {}
 
 
 def load(name: str) -> Any:
-    """Return a fresh copy of a recorded answer.
+    """
+    This function returns a fresh copy of a recorded answer.
 
     Args:
         name: The fixture's file name without ``.json``.
@@ -55,7 +59,8 @@ def load(name: str) -> Any:
 
 
 def last_page(payload: Any) -> Any:
-    """Drop the ``next`` link of a paged answer, so it is the only page.
+    """
+    This function drops the ``next`` link of a paged answer, so it is the only page.
 
     Args:
         payload: A paged answer.
@@ -73,7 +78,8 @@ def query(
     lang: str = "en",
     page: int | None = None,
 ) -> dict[str, Any]:
-    """Return the exact query of a request, as the client sends it.
+    """
+    This function returns the exact query of a request, as the client sends it.
 
     Args:
         params: The request's own parameters (repeated names allowed).
@@ -107,7 +113,8 @@ def add_route(
     status: int = 200,
     headers: dict[str, str] | None = None,
 ) -> responses.BaseResponse:
-    """Register a JSON answer, as the API sends it.
+    """
+    This function registers a JSON answer, as the API sends it.
 
     Args:
         path: The path below the base URL.
@@ -133,13 +140,13 @@ def add_route(
 
 
 def add_measures() -> None:
-    """Register the (trimmed) list of units of measurement."""
+    """This function registers the (trimmed) list of units of measurement."""
     add_route("measures", "measures_en", params=query())
 
 
 @pytest.fixture
 def client() -> Iterator[BDLClient]:
-    """Return an anonymous client without an on-disk cache."""
+    """This function returns an anonymous client without an on-disk cache."""
     with BDLClient(cache_dir=None, client_id="") as instance:
         yield instance
 
@@ -151,7 +158,8 @@ def _isolated(
     wrapkit_sleeps: list[float],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Isolate every test from the machine, the clock and the other tests.
+    """
+    This function isolates every test from the machine, the clock and the other tests.
 
     ``DEFAULT_CACHE_DIR`` means ``~/.cache/gusbdl``, so the home directory is
     a temporary folder; the throttles start with a fresh history and keep

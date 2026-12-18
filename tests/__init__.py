@@ -1,1 +1,1 @@
-"""Tests for gus-bdl-client."""
+"""This module tests gus-bdl-client."""

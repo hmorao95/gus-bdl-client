@@ -1,34 +1,40 @@
-"""Tests for the ``gus-bdl`` command line (python-fire), driven through ``main``."""
+"""This module tests the ``gus-bdl`` command line (python-fire), driven through ``main``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
+import io  # For in-memory text and byte streams
+import sys  # For swapping the standard streams
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For reading CSV and Parquet output
+import pytest  # For raises
+import responses  # For mocking the BDL API
 
-import gusbdl.cli as cli_module
-from gusbdl.cli import _flatten, _unit_id, _years, cli, main
+import gusbdl.cli as cli_module  # For the UTF-8 pipes helper
+from gusbdl.cli import (
+    _flatten,  # For flattening Fire's values
+    _unit_id,  # For unit ids
+    _years,  # For the years flag
+    cli,  # For the console entry point
+    main,  # For running commands
+)
 from tests.conftest import (
-    KRAKOWSKI,
-    POPULATION,
-    add_measures,
-    add_route,
-    last_page,
-    load,
-    query,
+    KRAKOWSKI,  # For the Krakowski unit id
+    POPULATION,  # For the population variable id
+    add_measures,  # For registering the measures answer
+    add_route,  # For registering mocked answers
+    last_page,  # For trimming paged answers
+    load,  # For loading recorded answers
+    query,  # For the exact query of a request
 )
 
 
 def _csv(text):
-    """Read CSV text the CLI printed, ids kept as text."""
+    """This function reads CSV text the CLI printed, ids kept as text."""
     return pd.read_csv(io.StringIO(text), dtype=str)
 
 
 def test_flatten_and_years():
-    """Fire's tuples are unpacked; years become text."""
+    """This function checks that Fire's tuples are unpacked; years become text."""
     assert _flatten((1, (2, 3), [4])) == ["1", "2", "3", "4"]
     assert _years(None) is None
     assert _years((2020, 2024)) == "2020,2024"
@@ -36,14 +42,14 @@ def test_flatten_and_years():
 
 
 def test_unit_id_keeps_leading_zero():
-    """A unit id Fire read as a number gets its leading zero back."""
+    """This function checks that a unit id Fire read as a number gets its leading zero back."""
     assert _unit_id(11200000000) == "011200000000"
     assert _unit_id("011200000000") == "011200000000"
 
 
 @responses.activate
 def test_subjects(capsys):
-    """``gus-bdl subjects`` prints CSV."""
+    """This function checks that ``gus-bdl subjects`` prints CSV."""
     add_route("subjects", last_page(load("subjects_top_en")), params=query(page=0))
     out = main(["subjects"])
     assert _csv(out)["id"].tolist()[:2] == ["K15", "K43"]
@@ -52,7 +58,7 @@ def test_subjects(capsys):
 
 @responses.activate
 def test_subject_tree_and_search():
-    """``subject-tree`` and ``search-subjects``."""
+    """This function checks that ``subject-tree`` and ``search-subjects`` work."""
     add_route(
         "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
     )
@@ -68,7 +74,7 @@ def test_subject_tree_and_search():
 
 @responses.activate
 def test_variables_commands():
-    """``variables`` and ``search-variables`` with years."""
+    """This function checks that ``variables`` and ``search-variables`` work with years."""
     page = last_page(load("variables_search_population_en"))
     add_route(
         "variables",
@@ -89,7 +95,7 @@ def test_variables_commands():
 
 @responses.activate
 def test_units_commands():
-    """``units`` and ``search-units`` show TERYT codes."""
+    """This function checks that ``units`` and ``search-units`` show TERYT codes."""
     add_route(
         "units",
         last_page(load("units_level2_en")),
@@ -106,7 +112,7 @@ def test_units_commands():
 
 @responses.activate
 def test_dictionary_commands():
-    """The dictionary commands print CSV."""
+    """This function checks that the dictionary commands print CSV."""
     add_route("levels", "levels", params=query())
     add_route("attributes", "attributes_en", params=query())
     add_measures()
@@ -121,7 +127,7 @@ def test_dictionary_commands():
 
 @responses.activate
 def test_data_by_variable_command(tmp_path):
-    """``data-by-variable`` prints tidy CSV, a wide pivot or writes a file."""
+    """This function checks that ``data-by-variable`` prints tidy CSV, a wide pivot or writes a file."""
     params = query([("unit-level", "2"), ("year", "2024")], page=0)
     for _ in range(3):
         add_route(
@@ -179,7 +185,7 @@ def test_data_by_variable_command(tmp_path):
 
 @responses.activate
 def test_data_by_unit_command():
-    """``data-by-unit`` takes the unit id and several variable ids."""
+    """This function checks that ``data-by-unit`` takes the unit id and several variable ids."""
     add_route(
         f"data/by-unit/{KRAKOWSKI}",
         "data_by_unit_011212000000_en",
@@ -210,7 +216,7 @@ def test_data_by_unit_command():
 
 @responses.activate
 def test_expected_error_exits_1(capsys):
-    """An API error prints one line and exits 1."""
+    """This function checks that an API error prints one line and exits 1."""
     add_route(f"variables/{POPULATION}", "error_not_found", status=404)
     add_route("subjects/search", "error_not_found", status=404)
     with pytest.raises(SystemExit) as info:
@@ -220,14 +226,14 @@ def test_expected_error_exits_1(capsys):
 
 
 def test_bad_years_exit_1(capsys):
-    """A malformed ``--years`` is an expected error."""
+    """This function checks that a malformed ``--years`` is an expected error."""
     with pytest.raises(SystemExit):
         main(["data-by-variable", "1", "--years", "20x4"])
     assert "Error: Years must be" in capsys.readouterr().err
 
 
 def test_cli_returns_none(monkeypatch):
-    """The console-script entry point returns None (exit status 0)."""
+    """This function checks that the console-script entry point returns None (exit status 0)."""
     calls = []
     monkeypatch.setattr(cli_module, "main", lambda: calls.append(1) or "text")
     assert cli() is None
@@ -235,7 +241,7 @@ def test_cli_returns_none(monkeypatch):
 
 
 def test_utf8_pipes(monkeypatch):
-    """Redirected streams are switched to UTF-8; a console is left alone."""
+    """This function checks that redirected streams are switched to UTF-8; a console is left alone."""
     piped = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "__stdout__", piped)
     monkeypatch.setattr(sys, "__stderr__", None)
@@ -244,7 +250,7 @@ def test_utf8_pipes(monkeypatch):
 
 
 def test_module_entry_point_runs_cli():
-    """``python -m gusbdl`` runs the same ``cli`` as the console script."""
-    import gusbdl.__main__ as module_main
+    """This function checks that ``python -m gusbdl`` runs the same ``cli`` as the console script."""
+    import gusbdl.__main__ as module_main  # For the python -m entry module
 
     assert module_main.cli is cli
