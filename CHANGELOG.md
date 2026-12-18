@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `BDLClient` is built on wrapkit's `BaseClient`, which now provides the
   session handling (`close`, `with`), User-Agent, timeout, retries, the
   throttle, the `X-ClientId` key header with its masking, and the opt-in
