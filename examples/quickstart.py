@@ -1,12 +1,13 @@
-"""A runnable tour of gus-bdl-client (calls the live BDL API).
+"""
+This module is a runnable tour of gus-bdl-client (calls the live BDL API).
 
 Run with ``uv run python examples/quickstart.py``. It sends about six requests,
 one every 9 s without an API key (set ``GUS_BDL_CLIENT_ID`` for more).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from gusbdl import BDLClient
+from gusbdl import BDLClient  # For the client the tour drives
 
 POPULATION = 72305  # population, total (persons)
 MALOPOLSKIE = "011200000000"

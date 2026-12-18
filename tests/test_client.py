@@ -1,44 +1,44 @@
-"""Tests for :class:`gusbdl.BDLClient`, against recorded and synthetic answers."""
+"""This module tests :class:`gusbdl.BDLClient`, against recorded and synthetic answers."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
+import logging  # For the DEBUG level and the package logger
 
-import pandas as pd
-import pytest
-import requests
-import responses
-from wrapkit.http import RateLimitError
+import pandas as pd  # For expected timestamps and missing values
+import pytest  # For approx and raises
+import requests  # For a caller's own session
+import responses  # For mocking the BDL API
+from wrapkit.http import RateLimitError  # For the rate-limit error
 
 from gusbdl import (
-    ANONYMOUS_LIMIT,
-    REGISTERED_LIMIT,
-    BDLClient,
-    BDLHTTPError,
-    BlockedError,
-    NotFoundError,
-    QuotaExceededError,
+    ANONYMOUS_LIMIT,  # For the anonymous limit
+    REGISTERED_LIMIT,  # For the registered limit
+    BDLClient,  # For the client under test
+    BDLHTTPError,  # For the HTTP error
+    BlockedError,  # For the blocked-answer error
+    NotFoundError,  # For the not-found error
+    QuotaExceededError,  # For the quota error
 )
 from gusbdl.client import (
-    CLIENT_ID_ENV,
-    USER_AGENT,
-    _error_detail,
-    _frame,
-    _results,
-    _retry_seconds,
-    _var_ids,
-    _with_name,
-    _with_teryt,
+    CLIENT_ID_ENV,  # For the API key's environment variable name
+    USER_AGENT,  # For the client's User-Agent
+    _error_detail,  # For reading error answers
+    _frame,  # For building frames
+    _results,  # For reading results
+    _retry_seconds,  # For reading Retry-After
+    _var_ids,  # For checking variable ids
+    _with_name,  # For adding variable names
+    _with_teryt,  # For adding TERYT codes
 )
 from tests.conftest import (
-    BASE,
-    KRAKOWSKI,
-    POPULATION,
-    add_measures,
-    add_route,
-    last_page,
-    load,
-    query,
+    BASE,  # For the API base URL
+    KRAKOWSKI,  # For the Krakowski unit id
+    POPULATION,  # For the population variable id
+    add_measures,  # For registering the measures answer
+    add_route,  # For registering mocked answers
+    last_page,  # For trimming paged answers
+    load,  # For loading recorded answers
+    query,  # For the exact query of a request
 )
 
 # The example key of the BDL methods description, not a real one.
@@ -49,13 +49,13 @@ FAKE_ID = "1A6B2AB1-0DF0-4DAC-74A3-07D7C07FC3BE"
 
 
 def test_bad_language():
-    """Only ``en`` and ``pl`` are accepted."""
+    """This function checks that only ``en`` and ``pl`` are accepted."""
     with pytest.raises(ValueError, match="lang must be"):
         BDLClient(lang="de")
 
 
 def test_anonymous_by_default(client):
-    """Without a key the client uses the anonymous limits."""
+    """This function checks that without a key the client uses the anonymous limits."""
     assert not client.registered
     assert client.limit is ANONYMOUS_LIMIT
     assert ANONYMOUS_LIMIT.interval == pytest.approx(9.0)
@@ -63,7 +63,7 @@ def test_anonymous_by_default(client):
 
 
 def test_key_from_environment(monkeypatch):
-    """The key is read from GUS_BDL_CLIENT_ID and switches to the higher limits."""
+    """This function checks that the key is read from GUS_BDL_CLIENT_ID and switches to the higher limits."""
     monkeypatch.setenv(CLIENT_ID_ENV, FAKE_ID)
     client = BDLClient()
     assert client.registered
@@ -73,13 +73,13 @@ def test_key_from_environment(monkeypatch):
 
 
 def test_too_fast_is_refused():
-    """A rate above the limit raises RateLimitError."""
+    """This function checks that a rate above the limit raises RateLimitError."""
     with pytest.raises(RateLimitError):
         BDLClient(requests_per_second=1.0)
 
 
 def test_key_rules(monkeypatch):
-    """An empty client_id ignores the environment; a blank key is no key."""
+    """This function checks that an empty client_id ignores the environment; a blank key is no key."""
     monkeypatch.setenv(CLIENT_ID_ENV, FAKE_ID)
     assert not BDLClient(client_id="").registered
     assert BDLClient(client_id=f"  {FAKE_ID} ")._api_key == FAKE_ID
@@ -88,7 +88,7 @@ def test_key_rules(monkeypatch):
 
 
 def test_registered_rate():
-    """With a key the client may go as fast as the registered limit."""
+    """This function checks that with a key the client may go as fast as the registered limit."""
     with pytest.raises(RateLimitError):
         BDLClient(requests_per_second=0.5)
     client = BDLClient(client_id=FAKE_ID, requests_per_second=0.5)
@@ -96,7 +96,7 @@ def test_registered_rate():
 
 
 def test_close_keeps_a_callers_session():
-    """A session passed in is not closed by the client."""
+    """This function checks that a session passed in is not closed by the client."""
     session = requests.Session()
     with BDLClient(session=session) as client:
         assert client._session is session
@@ -105,7 +105,7 @@ def test_close_keeps_a_callers_session():
 
 @responses.activate
 def test_key_sent_as_header_and_never_logged(caplog):
-    """The key goes out as X-ClientId and is masked in the log."""
+    """This function checks that the key goes out as X-ClientId and is masked in the log."""
     route = add_route("levels", "levels", params=query())
     client = BDLClient(client_id=FAKE_ID)
     with caplog.at_level(logging.DEBUG, logger="gusbdl"):
@@ -121,7 +121,7 @@ def test_key_sent_as_header_and_never_logged(caplog):
 
 @responses.activate
 def test_anonymous_sends_no_key(client):
-    """An anonymous client sends no X-ClientId header."""
+    """This function checks that an anonymous client sends no X-ClientId header."""
     route = add_route("levels", "levels", params=query())
     client.levels()
     assert route.calls[0].request.headers.get("X-ClientId") is None
@@ -129,7 +129,7 @@ def test_anonymous_sends_no_key(client):
 
 @responses.activate
 def test_own_user_agent_and_encoded_log_line(caplog):
-    """The client's User-Agent wins over a session's; the query is logged encoded."""
+    """This function checks that the client's User-Agent wins over a session's; the query is logged encoded."""
     route = add_route(
         "subjects/search",
         "synthetic_subjects_g7",
@@ -149,7 +149,7 @@ def test_own_user_agent_and_encoded_log_line(caplog):
 
 @responses.activate
 def test_throttle_spaces_requests(client, wrapkit_sleeps):
-    """Consecutive requests wait for the anonymous spacing (9 s)."""
+    """This function checks that consecutive requests wait for the anonymous spacing (9 s)."""
     add_route("levels", "levels", params=query())
     client.levels()
     client.levels()
@@ -162,7 +162,7 @@ def test_throttle_spaces_requests(client, wrapkit_sleeps):
 
 @responses.activate
 def test_not_found(client):
-    """An unknown id raises NotFoundError with the API's message and code."""
+    """This function checks that an unknown id raises NotFoundError with the API's message and code."""
     add_route("variables/999999999", "error_not_found", status=404)
     with pytest.raises(NotFoundError, match="The resource does not exist") as info:
         client.variable(999999999)
@@ -172,7 +172,7 @@ def test_not_found(client):
 
 @responses.activate
 def test_validation_error(client):
-    """A refused parameter raises BDLHTTPError with the API's message."""
+    """This function checks that a refused parameter raises BDLHTTPError with the API's message."""
     add_route("levels", "error_page_size", status=412)
     with pytest.raises(BDLHTTPError, match="pageSize") as info:
         client.levels()
@@ -182,7 +182,7 @@ def test_validation_error(client):
 
 @responses.activate
 def test_quota_is_not_retried(client):
-    """HTTP 429 raises QuotaExceededError at once, with the Retry-After."""
+    """This function checks that HTTP 429 raises QuotaExceededError at once, with the Retry-After."""
     route = add_route(
         "levels", "error_quota", status=429, headers={"Retry-After": "21724 sec"}
     )
@@ -195,7 +195,7 @@ def test_quota_is_not_retried(client):
 
 @responses.activate
 def test_short_quota_wait(client):
-    """A short Retry-After is shown in seconds; a missing one is left out."""
+    """This function checks that a short Retry-After is shown in seconds; a missing one is left out."""
     add_route(
         "levels", {"errorResult": "slow down"}, status=429, headers={"Retry-After": "2"}
     )
@@ -208,7 +208,7 @@ def test_short_quota_wait(client):
 
 @responses.activate
 def test_html_page_is_blocked(client):
-    """An HTML answer (a challenge or block page) raises BlockedError."""
+    """This function checks that an HTML answer (a challenge or block page) raises BlockedError."""
     responses.add(
         responses.GET,
         f"{BASE}/levels",
@@ -222,7 +222,7 @@ def test_html_page_is_blocked(client):
 
 @responses.activate
 def test_server_error_is_retried(client):
-    """A 5xx is retried, then the answer is used."""
+    """This function checks that a 5xx is retried, then the answer is used."""
     responses.add(responses.GET, f"{BASE}/levels", status=503, body="")
     add_route("levels", "levels")
     assert len(client.levels()) == 8
@@ -230,7 +230,7 @@ def test_server_error_is_retried(client):
 
 @responses.activate
 def test_error_without_json_body(client):
-    """A non-JSON error body is quoted, shortened."""
+    """This function checks that a non-JSON error body is quoted, shortened."""
     responses.add(responses.GET, f"{BASE}/levels", status=400, body="Bad   request")
     with pytest.raises(BDLHTTPError, match="Bad request"):
         client.levels()
@@ -238,7 +238,7 @@ def test_error_without_json_body(client):
 
 @responses.activate
 def test_success_not_json(client):
-    """A success answer that is not JSON is a ValueError."""
+    """This function checks that a success answer that is not JSON is a ValueError."""
     responses.add(responses.GET, f"{BASE}/levels", status=200, body="nope")
     with pytest.raises(ValueError, match="not JSON"):
         client.levels()
@@ -246,21 +246,21 @@ def test_success_not_json(client):
 
 @responses.activate
 def test_success_not_an_object(client):
-    """A success answer that is not a JSON object is a ValueError."""
+    """This function checks that a success answer that is not a JSON object is a ValueError."""
     add_route("levels", [1, 2])
     with pytest.raises(ValueError, match="expected a JSON object"):
         client.levels()
 
 
 def test_results_must_be_objects():
-    """``results`` must be a list of objects."""
+    """This function checks that ``results`` must be a list of objects."""
     assert _results({}) == []
     with pytest.raises(ValueError, match="results"):
         _results({"results": [1]})
 
 
 def test_error_detail_shapes():
-    """Both error shapes are read; anything else gives no detail."""
+    """This function checks that both error shapes are read; anything else gives no detail."""
     assert _error_detail(None) == ("", None)
     assert _error_detail({"errors": ["x"]}) == ("", None)
     assert _error_detail({"errorResult": "quota"}) == ("quota", None)
@@ -268,7 +268,7 @@ def test_error_detail_shapes():
 
 
 def test_retry_seconds():
-    """``Retry-After`` is read as "N sec" or a number."""
+    """This function checks that ``Retry-After`` is read as "N sec" or a number."""
     assert _retry_seconds("21724 sec") == 21724
     assert _retry_seconds("5") == 5
     assert _retry_seconds(None) is None
@@ -280,7 +280,7 @@ def test_retry_seconds():
 
 @responses.activate
 def test_subjects_top_level(client):
-    """The top-level subjects, with list fields as text."""
+    """This function checks that the top-level subjects come back, with list fields as text."""
     add_route("subjects", last_page(load("subjects_top_en")), params=query(page=0))
     frame = client.subjects()
     assert frame["id"].tolist() == ["K15", "K43", "K27", "K47", "K11"]
@@ -292,7 +292,7 @@ def test_subjects_top_level(client):
 
 @responses.activate
 def test_subjects_follow_pages(client):
-    """Pages are fetched until there is no ``next`` link."""
+    """This function checks that pages are fetched until there is no ``next`` link."""
     first = load("subjects_top_en")
     second = last_page(load("subjects_top_en"))
     second["results"] = [{"id": "K99", "name": "LAST"}]
@@ -305,7 +305,7 @@ def test_subjects_follow_pages(client):
 
 @responses.activate
 def test_paging_stops_at_total(client):
-    """Paging stops once ``totalRecords`` are in, even with a ``next`` link."""
+    """This function checks that paging stops once ``totalRecords`` are in, even with a ``next`` link."""
     page = load("subjects_top_en")
     page["totalRecords"] = 5
     add_route("subjects", page, params=query(page=0))
@@ -314,7 +314,7 @@ def test_paging_stops_at_total(client):
 
 @responses.activate
 def test_children_and_search(client):
-    """``parent_id`` and ``search_subjects`` send the right query."""
+    """This function checks that ``parent_id`` and ``search_subjects`` send the right query."""
     add_route(
         "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
     )
@@ -330,14 +330,14 @@ def test_children_and_search(client):
 
 @responses.activate
 def test_subject(client):
-    """One subject, as the API's object."""
+    """This function checks that one subject comes back as the API's object."""
     add_route("subjects/G7", {"id": "G7", "name": "POPULATION"}, params=query())
     assert client.subject("G7")["name"] == "POPULATION"
 
 
 @responses.activate
 def test_subject_tree(client):
-    """The tree is walked depth first, below a subject."""
+    """This function checks that the tree is walked depth first, below a subject."""
     add_route(
         "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
     )
@@ -351,7 +351,7 @@ def test_subject_tree(client):
 
 @responses.activate
 def test_subject_tree_depth(client):
-    """``max_depth`` stops the walk."""
+    """This function checks that ``max_depth`` stops the walk."""
     add_route(
         "subjects", "synthetic_subjects_k3", params=query([("parent-id", "K3")], page=0)
     )
@@ -365,7 +365,7 @@ def test_subject_tree_depth(client):
 
 @responses.activate
 def test_search_variables(client):
-    """Variables found by name, with the joined ``name``."""
+    """This function checks that variables are found by name, with the joined ``name``."""
     add_route(
         "variables/search",
         last_page(load("variables_search_population_en")),
@@ -390,7 +390,7 @@ def test_search_variables(client):
 
 @responses.activate
 def test_variables_of_subject(client):
-    """``variables`` filters by subject and years."""
+    """This function checks that ``variables`` filters by subject and years."""
     add_route(
         "variables",
         last_page(load("variables_search_population_en")),
@@ -403,14 +403,14 @@ def test_variables_of_subject(client):
 
 @responses.activate
 def test_no_variables(client):
-    """An empty list gives an empty frame."""
+    """This function checks that an empty list gives an empty frame."""
     add_route("variables", {"totalRecords": 0, "results": []}, params=query(page=0))
     assert client.variables().empty
 
 
 @responses.activate
 def test_variable(client):
-    """One variable's description."""
+    """This function checks that one variable's description comes back."""
     add_route(f"variables/{POPULATION}", "variable_72305_en", params=query())
     item = client.variable(POPULATION)
     assert item["subjectId"] == "P2137"
@@ -422,7 +422,7 @@ def test_variable(client):
 
 @responses.activate
 def test_units_with_teryt(client):
-    """Voivodeships carry their 2-digit TERYT code."""
+    """This function checks that voivodeships carry their 2-digit TERYT code."""
     add_route(
         "units",
         last_page(load("units_level2_en")),
@@ -436,7 +436,7 @@ def test_units_with_teryt(client):
 
 @responses.activate
 def test_units_by_parent(client):
-    """``parent_id`` is sent as ``parent-id``."""
+    """This function checks that ``parent_id`` is sent as ``parent-id``."""
     add_route(
         "units",
         {"totalRecords": 0, "results": []},
@@ -447,7 +447,7 @@ def test_units_by_parent(client):
 
 @responses.activate
 def test_search_units(client):
-    """Units found by name, with gmina and powiat TERYT codes."""
+    """This function checks that units are found by name, with gmina and powiat TERYT codes."""
     add_route(
         "units/search",
         "synthetic_units_search",
@@ -462,7 +462,7 @@ def test_search_units(client):
 
 @responses.activate
 def test_unit(client):
-    """One unit, with its TERYT code added."""
+    """This function checks that one unit comes back, with its TERYT code added."""
     add_route("units/011212001011", "synthetic_unit", params=query())
     assert client.unit("011212001011")["teryt"] == "1201011"
 
@@ -472,7 +472,7 @@ def test_unit(client):
 
 @responses.activate
 def test_dictionaries(client):
-    """Levels, attributes, measures, aggregates and years as frames."""
+    """This function checks that levels, attributes, measures, aggregates and years come back as frames."""
     add_route("levels", "levels", params=query())
     add_route("attributes", "attributes_en", params=query())
     add_measures()
@@ -488,7 +488,7 @@ def test_dictionaries(client):
 
 @responses.activate
 def test_polish(client):
-    """``lang="pl"`` asks for Polish."""
+    """This function checks that ``lang="pl"`` asks for Polish."""
     add_route("levels", "levels", params=query(lang="pl"))
     assert len(BDLClient(lang="PL").levels()) == 8
 
@@ -497,13 +497,13 @@ def test_polish(client):
 
 
 def _by_variable_params(page: int) -> dict[str, object]:
-    """The query of the voivodeship population request."""
+    """This function returns the query of the voivodeship population request."""
     return query([("unit-level", "2"), ("year", "2023"), ("year", "2024")], page=page)
 
 
 @responses.activate
 def test_data_by_variable(client):
-    """One variable for voivodeships, in the tidy shape."""
+    """This function checks that one variable for voivodeships comes back in the tidy shape."""
     add_route(
         f"data/by-variable/{POPULATION}",
         last_page(load("data_by_variable_72305_level2_en")),
@@ -537,7 +537,7 @@ def test_data_by_variable(client):
 
 @responses.activate
 def test_data_by_variable_pages(client):
-    """All pages of units are fetched."""
+    """This function checks that all pages of units are fetched."""
     first = load("data_by_variable_72305_level2_en")
     second = last_page(load("data_by_variable_72305_level2_en"))
     second["results"] = [
@@ -557,7 +557,7 @@ def test_data_by_variable_pages(client):
 
 @responses.activate
 def test_missing_values_are_masked(client):
-    """Values flagged as not available become NaN, unless kept."""
+    """This function checks that values flagged as not available become NaN, unless kept."""
     payload = last_page(load("data_by_variable_72305_level2_en"))
     payload["results"][0]["values"][0] = {"year": "2023", "val": 0, "attrId": 4}
     params = query(
@@ -588,7 +588,7 @@ def test_missing_values_are_masked(client):
 
 @responses.activate
 def test_data_by_variable_wide(client):
-    """``wide=True``: one row per unit, one column per year."""
+    """This function checks that ``wide=True`` gives one row per unit, one column per year."""
     add_route(
         f"data/by-variable/{POPULATION}",
         last_page(load("data_by_variable_72305_level2_en")),
@@ -605,7 +605,7 @@ def test_data_by_variable_wide(client):
 
 @responses.activate
 def test_data_by_variable_empty(client):
-    """No data gives the empty tidy (or wide) frame."""
+    """This function checks that no data gives the empty tidy (or wide) frame."""
     empty = {"totalRecords": 0, "measureUnitId": 26, "results": []}
     add_route(f"data/by-variable/{POPULATION}", empty, params=query(page=0))
     add_measures()
@@ -618,7 +618,7 @@ def test_data_by_variable_empty(client):
 
 @responses.activate
 def test_data_by_variable_polars(client):
-    """``as_polars=True`` returns a polars frame."""
+    """This function checks that ``as_polars=True`` returns a polars frame."""
     add_route(
         f"data/by-variable/{POPULATION}",
         last_page(load("data_by_variable_72305_level2_en")),
@@ -632,7 +632,7 @@ def test_data_by_variable_polars(client):
 
 
 def _by_unit_params(ids, page=0, years=("2023", "2024")):
-    """The query of a by-unit request."""
+    """This function returns the query of a by-unit request."""
     return query(
         [*(("var-id", str(v)) for v in ids), *(("year", y) for y in years)], page=page
     )
@@ -640,7 +640,7 @@ def _by_unit_params(ids, page=0, years=("2023", "2024")):
 
 @responses.activate
 def test_data_by_unit(client):
-    """Several variables for one unit, tidy and wide."""
+    """This function checks that several variables for one unit come back, tidy and wide."""
     add_route(
         f"data/by-unit/{KRAKOWSKI}",
         "data_by_unit_011212000000_en",
@@ -661,7 +661,7 @@ def test_data_by_unit(client):
 
 @responses.activate
 def test_data_by_unit_in_chunks(client):
-    """More than 50 variables are asked for in several requests."""
+    """This function checks that more than 50 variables are asked for in several requests."""
     ids = list(range(1, 53))
     empty = {"totalRecords": 0, "unitId": KRAKOWSKI, "unitName": "X", "results": []}
     first = add_route(
@@ -677,7 +677,7 @@ def test_data_by_unit_in_chunks(client):
 
 @responses.activate
 def test_data_by_unit_empty_wide(client):
-    """No data gives a wide frame with only ``date``."""
+    """This function checks that no data gives a wide frame with only ``date``."""
     empty = {"totalRecords": 0, "results": []}
     add_route(f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params([5], years=()))
     wide = client.data_by_unit(KRAKOWSKI, 5, wide=True)
@@ -686,7 +686,7 @@ def test_data_by_unit_empty_wide(client):
 
 @responses.activate
 def test_data_by_unit_polars_and_no_measure(client):
-    """A value without a measure id or flag still parses; polars works."""
+    """This function checks that a value without a measure id or flag still parses; polars works."""
     payload = {
         "totalRecords": 1,
         "unitId": KRAKOWSKI,
@@ -702,7 +702,7 @@ def test_data_by_unit_polars_and_no_measure(client):
 
 
 def test_var_ids():
-    """Variable ids are validated and de-duplicated."""
+    """This function checks that variable ids are validated and de-duplicated."""
     assert _var_ids("1, 2,1") == [1, 2]
     assert _var_ids((3, "4")) == [3, 4]
     with pytest.raises(ValueError, match="whole numbers"):
@@ -712,7 +712,7 @@ def test_var_ids():
 
 
 def test_frame_helpers_on_empty():
-    """The column helpers leave an empty frame alone."""
+    """This function checks that the column helpers leave an empty frame alone."""
     assert _with_name(_frame([])).empty
     assert _with_teryt(_frame([])).empty
 
@@ -722,7 +722,7 @@ def test_frame_helpers_on_empty():
 
 @responses.activate
 def test_no_cache_by_default(client):
-    """Without a cache every call asks the API."""
+    """This function checks that without a cache every call asks the API."""
     route = add_route("levels", "levels", params=query())
     client.levels()
     client.levels()
@@ -731,7 +731,7 @@ def test_no_cache_by_default(client):
 
 @responses.activate
 def test_opt_in_cache(tmp_path, caplog):
-    """With ``cache_dir`` the second call is a cache hit."""
+    """This function checks that with ``cache_dir`` the second call is a cache hit."""
     route = add_route("levels", "levels", params=query())
     client = BDLClient(cache_dir=tmp_path / "cache")
     with caplog.at_level(logging.DEBUG, logger="gusbdl"):
@@ -743,7 +743,7 @@ def test_opt_in_cache(tmp_path, caplog):
 
 @responses.activate
 def test_cache_keeps_only_json_objects(tmp_path):
-    """An answer that is not a JSON object is refused and never cached."""
+    """This function checks that an answer that is not a JSON object is refused and never cached."""
     route = add_route("levels", [1, 2])
     client = BDLClient(cache_dir=tmp_path / "cache")
     for _ in range(2):

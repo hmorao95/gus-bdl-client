@@ -1,4 +1,5 @@
-"""Command-line interface for the :mod:`gusbdl` package, powered by python-fire.
+"""
+This module provides the command-line interface for the :mod:`gusbdl` package, powered by python-fire.
 
 `Fire <https://github.com/google/python-fire>`_ turns the :class:`BDLCLI`
 class into a CLI: each public method becomes a subcommand and its parameters
@@ -27,24 +28,31 @@ Examples:
         gus-bdl data-by-unit 011200000000 72305 60559 --output krakow.xlsx
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from typing import TYPE_CHECKING, Any
+import io  # For rewrapping stdout and stderr as UTF-8
+import sys  # For the standard output streams
+from typing import TYPE_CHECKING, Any  # For type-only imports and Fire's untyped values
 
-import requests
-from wrapkit.cli import as_text, resolve_out, run
-from wrapkit.http import QuotaExhausted
-from wrapkit.io import write_frame
-from wrapkit.log import configure_logging, package_logger
+import requests  # For network errors reported as one line
+from wrapkit.cli import (
+    as_text,  # For CSV text
+    resolve_out,  # For output paths
+    run,  # For running Fire
+)
+from wrapkit.http import QuotaExhausted  # For the quota error reported as one line
+from wrapkit.io import write_frame  # For writing frames to files
+from wrapkit.log import (
+    configure_logging,  # For attaching the CLI log handlers
+    package_logger,  # For the package logger
+)
 
-from gusbdl.client import BDLClient
-from gusbdl.exceptions import BDLError
+from gusbdl.client import BDLClient  # For the client the CLI drives
+from gusbdl.exceptions import BDLError  # For package errors reported as one line
 
 if TYPE_CHECKING:
-    import pandas as pd
-    from wrapkit.cache import CacheDir
+    import pandas as pd  # For the DataFrame type hint
+    from wrapkit.cache import CacheDir  # For the cache folder type hint
 
 # The package logger (the client logs to it); the CLI attaches its handlers here.
 _log = package_logger("gusbdl")
@@ -58,7 +66,8 @@ _BOOL_FLAGS = ("wide", "no_cache", "keep_missing")
 
 
 def _flatten(values: tuple[Any, ...]) -> list[str]:
-    """Flatten positional values Fire hands over into a list of text.
+    """
+    This function flattens positional values Fire hands over into a list of text.
 
     Fire reads ``72305,60559`` (or ``[72305,60559]``) as one tuple (list)
     argument rather than two ids, so nested tuples and lists are unpacked.
@@ -79,7 +88,8 @@ def _flatten(values: tuple[Any, ...]) -> list[str]:
 
 
 def _years(value: Any) -> str | None:
-    """Turn the ``--years`` flag into the text :func:`gusbdl.parse_years` reads.
+    """
+    This function turns the ``--years`` flag into the text :func:`gusbdl.parse_years` reads.
 
     Fire makes ``2024`` an int, ``2020,2024`` a tuple and ``2020-2024`` text.
 
@@ -97,7 +107,8 @@ def _years(value: Any) -> str | None:
 
 
 def _csv(frame: pd.DataFrame) -> str:
-    """Render a frame as CSV text, dates as ``YYYY-MM-DD``.
+    """
+    This function renders a frame as CSV text, dates as ``YYYY-MM-DD``.
 
     Args:
         frame: Any frame.
@@ -109,7 +120,8 @@ def _csv(frame: pd.DataFrame) -> str:
 
 
 def _emit(frame: pd.DataFrame, output: str | None) -> str:
-    """Return a frame as CSV text, or write it to a file and say so.
+    """
+    This function returns a frame as CSV text, or writes it to a file and says so.
 
     Args:
         frame: The frame.
@@ -127,7 +139,7 @@ def _emit(frame: pd.DataFrame, output: str | None) -> str:
 
 
 class BDLCLI:
-    """Query the GUS Local Data Bank (BDL) from the command line."""
+    """This class queries the GUS Local Data Bank (BDL) from the command line."""
 
     def __init__(
         self,
@@ -138,7 +150,8 @@ class BDLCLI:
         cache_dir: str | None = None,
         no_cache: bool = False,
     ) -> None:
-        """Capture options shared by every subcommand and set up logging.
+        """
+        This method captures options shared by every subcommand and sets up logging.
 
         Args:
             lang: Language of names and labels (``en`` or ``pl``).
@@ -160,7 +173,8 @@ class BDLCLI:
         self._no_cache = no_cache
 
     def _client(self) -> BDLClient:
-        """Build a client configured with the shared options.
+        """
+        This method builds a client configured with the shared options.
 
         Returns:
             A new :class:`BDLClient` (the API key comes from the environment).
@@ -175,7 +189,8 @@ class BDLCLI:
         )
 
     def subjects(self, parent_id: str | None = None) -> str:
-        """List subjects (the top level, or the children of ``--parent-id``).
+        """
+        This method lists subjects (the top level, or the children of ``--parent-id``).
 
         Args:
             parent_id: The parent subject id, such as ``K3``.
@@ -189,7 +204,8 @@ class BDLCLI:
     def subject_tree(
         self, subject_id: str | None = None, max_depth: int | None = None
     ) -> str:
-        """Walk the subject tree below a subject (one request per branch).
+        """
+        This method walks the subject tree below a subject (one request per branch).
 
         Args:
             subject_id: Where to start; the top level when omitted.
@@ -203,7 +219,8 @@ class BDLCLI:
             return _csv(client.subject_tree(as_text(subject_id), depth))
 
     def search_subjects(self, name: str) -> str:
-        """Find subjects whose name contains a text.
+        """
+        This method finds subjects whose name contains a text.
 
         Args:
             name: The text.
@@ -220,7 +237,8 @@ class BDLCLI:
         level: int | None = None,
         years: str | None = None,
     ) -> str:
-        """List the variables of a subject (subgroup), such as ``P2137``.
+        """
+        This method lists the variables of a subject (subgroup), such as ``P2137``.
 
         Args:
             subject_id: The subject id.
@@ -243,7 +261,8 @@ class BDLCLI:
         level: int | None = None,
         years: str | None = None,
     ) -> str:
-        """Find variables whose labels contain a text.
+        """
+        This method finds variables whose labels contain a text.
 
         Args:
             name: The text.
@@ -265,7 +284,8 @@ class BDLCLI:
             )
 
     def units(self, parent_id: str | None = None, level: int | None = None) -> str:
-        """List territorial units, with their TERYT codes.
+        """
+        This method lists territorial units, with their TERYT codes.
 
         Args:
             parent_id: Only the units directly below this 12-digit id.
@@ -284,7 +304,8 @@ class BDLCLI:
         years: str | None = None,
         kind: str | None = None,
     ) -> str:
-        """Find territorial units whose name contains a text.
+        """
+        This method finds territorial units whose name contains a text.
 
         Args:
             name: The text.
@@ -303,7 +324,8 @@ class BDLCLI:
             )
 
     def levels(self) -> str:
-        """List the territorial levels.
+        """
+        This method lists the territorial levels.
 
         Returns:
             The levels as CSV text.
@@ -312,7 +334,8 @@ class BDLCLI:
             return _csv(client.levels())
 
     def attributes(self) -> str:
-        """List the attribute flags that qualify the values.
+        """
+        This method lists the attribute flags that qualify the values.
 
         Returns:
             The attributes as CSV text.
@@ -321,7 +344,8 @@ class BDLCLI:
             return _csv(client.attributes())
 
     def measures(self) -> str:
-        """List the units of measurement.
+        """
+        This method lists the units of measurement.
 
         Returns:
             The measures as CSV text.
@@ -330,7 +354,8 @@ class BDLCLI:
             return _csv(client.measures())
 
     def aggregates(self) -> str:
-        """List the aggregation levels.
+        """
+        This method lists the aggregation levels.
 
         Returns:
             The aggregates as CSV text.
@@ -339,7 +364,8 @@ class BDLCLI:
             return _csv(client.aggregates())
 
     def years(self) -> str:
-        """List the years with data.
+        """
+        This method lists the years with data.
 
         Returns:
             The years as CSV text.
@@ -359,7 +385,8 @@ class BDLCLI:
         keep_missing: bool = False,
         output: str | None = None,
     ) -> str:
-        """Fetch one variable for many territorial units.
+        """
+        This method fetches one variable for many territorial units.
 
         Args:
             var_id: The variable id.
@@ -399,7 +426,8 @@ class BDLCLI:
         keep_missing: bool = False,
         output: str | None = None,
     ) -> str:
-        """Fetch several variables for one territorial unit.
+        """
+        This method fetches several variables for one territorial unit.
 
         Args:
             unit_id: The 12-digit unit id (quote it, so the leading zero stays).
@@ -426,7 +454,8 @@ class BDLCLI:
 
 
 def _unit_id(value: Any) -> str:
-    """Restore a unit id Fire read as a number.
+    """
+    This function restores a unit id Fire read as a number.
 
     Fire turns ``011200000000`` into the int ``11200000000``, dropping the
     leading zero; a 12-digit id is padded back.
@@ -443,7 +472,8 @@ def _unit_id(value: Any) -> str:
 
 
 def main(argv: list[str] | None = None) -> Any:
-    """Entry point for the ``gus-bdl`` console script.
+    """
+    This function is the entry point for the ``gus-bdl`` console script.
 
     Args:
         argv: Optional argument list; defaults to ``sys.argv`` when ``None``.
@@ -475,7 +505,8 @@ def main(argv: list[str] | None = None) -> Any:
 
 
 def _utf8_pipes() -> None:
-    """Write UTF-8 to stdout and stderr when they are pipes or files.
+    """
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so Polish unit names piped to another program or redirected to
@@ -490,7 +521,8 @@ def _utf8_pipes() -> None:
 
 
 def cli() -> None:
-    """Run the ``gus-bdl`` console script (and ``python -m gusbdl``).
+    """
+    This function runs the ``gus-bdl`` console script (and ``python -m gusbdl``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``, which would print a command's output a second time, to

@@ -1,17 +1,17 @@
-"""Exception types raised by the :mod:`gusbdl` package."""
+"""This module defines the exception types raised by the :mod:`gusbdl` package."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 # Seconds in an hour: longer waits are shown in hours.
 _HOUR = 3600.0
 
 
 class BDLError(Exception):
-    """Base class for all errors raised by this package."""
+    """This class is the base class for all errors raised by this package."""
 
 
 class BDLHTTPError(BDLError):
-    """Raised when the BDL API answers with a non-success status code."""
+    """This class is the error raised when the BDL API answers with a non-success status code."""
 
     def __init__(
         self,
@@ -20,7 +20,8 @@ class BDLHTTPError(BDLError):
         message: str = "",
         error_code: int | None = None,
     ) -> None:
-        """Store request context alongside the human-readable message.
+        """
+        This method stores request context alongside the human-readable message.
 
         Args:
             status_code: HTTP status code returned by the API.
@@ -44,11 +45,12 @@ class BDLHTTPError(BDLError):
 
 
 class NotFoundError(BDLHTTPError):
-    """Raised when the requested subject, variable or unit does not exist."""
+    """This class is the error raised when the requested subject, variable or unit does not exist."""
 
 
 class QuotaExceededError(BDLError):
-    """Raised when the API refuses a request because a request quota is used up.
+    """
+    This class is the error raised when the API refuses a request because a request quota is used up.
 
     The BDL counts requests per second, 15 minutes, 12 hours and 7 days, per
     user (or per address, for anonymous use). When one is used up it answers
@@ -57,7 +59,8 @@ class QuotaExceededError(BDLError):
     """
 
     def __init__(self, message: str, retry_after: float | None = None) -> None:
-        """Record the API's message and how long it asks to wait.
+        """
+        This method records the API's message and how long it asks to wait.
 
         Args:
             message: The API's ``errorResult``, such as "API calls quota
@@ -78,7 +81,8 @@ class QuotaExceededError(BDLError):
 
 
 class BlockedError(BDLError):
-    """Raised when the API answers with an HTML page instead of JSON.
+    """
+    This class is the error raised when the API answers with an HTML page instead of JSON.
 
     That is a bot challenge, a block or a maintenance page. The client never
     tries to get past it.

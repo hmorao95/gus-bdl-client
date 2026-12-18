@@ -1,17 +1,18 @@
-"""Pure helpers for the codes of the Statistics Poland (GUS) Local Data Bank (BDL).
+"""
+This module provides pure helpers for the codes of the Statistics Poland (GUS) Local Data Bank (BDL).
 
 No HTTP here: the BDL's attribute flags and territorial levels, the TERYT
 code of a BDL territorial unit id, and the parsing of the ``years``
 argument. :mod:`gusbdl.client` uses them to build requests and data frames.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re
-from typing import TYPE_CHECKING, Any
+import re  # For the year argument patterns
+from typing import TYPE_CHECKING, Any  # For type-only imports and untyped years
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable  # For the iterable years type hint
 
 #: The BDL's attribute flags (``attrId``): id to (symbol, description), as
 #: the ``attributes`` request listed them on 2026-12-11 (descriptions shortened
@@ -67,7 +68,8 @@ _YEAR_RANGE = re.compile(r"^(\d{4})\s*[-:]\s*(\d{4})$")
 
 
 def teryt_code(unit_id: str) -> str | None:
-    """Return the TERYT code of a BDL territorial unit id.
+    """
+    This function returns the TERYT code of a BDL territorial unit id.
 
     The 12-digit BDL id is the macroregion (2 digits), the voivodeship (2),
     the region (1), the subregion (2), the powiat (2), the gmina (2) and the
@@ -99,7 +101,8 @@ def teryt_code(unit_id: str) -> str | None:
 
 
 def parse_years(years: int | str | Iterable[int] | None) -> list[int] | None:
-    """Turn the ``years`` argument into a sorted list of distinct years.
+    """
+    This function turns the ``years`` argument into a sorted list of distinct years.
 
     Args:
         years: ``None``, one year (``2024`` or ``"2024"``), a comma-separated
