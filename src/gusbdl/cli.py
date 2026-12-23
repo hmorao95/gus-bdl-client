@@ -39,6 +39,7 @@ from wrapkit.cli import (
     as_text,  # For CSV text
     resolve_out,  # For output paths
     run,  # For running Fire
+    set_parse_fns,  # For taking arguments as text
 )
 from wrapkit.http import QuotaExhausted  # For the quota error reported as one line
 from wrapkit.io import write_frame  # For writing frames to files
@@ -63,6 +64,10 @@ _CLI_HANDLER_FLAG = "_gusbdl_cli_handler"
 
 # Boolean flags, pinned to ``True`` so a bare flag works in any position.
 _BOOL_FLAGS = ("wide", "no_cache", "keep_missing")
+
+# Arguments taken as typed. Fire would read the search text ``births,deaths``
+# as a tuple and the unit id ``000000000000`` (Poland) as the number 0.
+_TEXT_PARAMS = ("name", "parent_id", "unit_parent_id", "output")
 
 
 def _flatten(values: tuple[Any, ...]) -> list[str]:
@@ -488,6 +493,7 @@ def main(argv: list[str] | None = None) -> Any:
             used up, network failure, unknown id,
             invalid arguments, an output path that cannot be written).
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit's run
+    set_parse_fns(BDLCLI, dict.fromkeys(_TEXT_PARAMS, str))
     return run(
         BDLCLI,
         name="gus-bdl",

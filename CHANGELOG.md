@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wrapkit.io.write_frame` are now the same bytes on every run and operating
   system (CSV with `\n` line endings).
 
+### Fixed
+
+- `gus-bdl search-subjects`, `search-variables` and `search-units` send the
+  search text as typed. A text of single words joined by commas, such as
+  `"births, deaths"`, was read as a Python tuple and sent as
+  `('births', 'deaths')`, so the answer was an empty table with no error.
+- `--parent-id 000000000000` and `--unit-parent-id 000000000000` (Poland) send
+  the whole id; they sent `0`. A comma in `--output` stays in the file name.
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed
