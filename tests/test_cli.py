@@ -111,6 +111,31 @@ def test_units_commands():
 
 
 @responses.activate
+@pytest.mark.parametrize("text", ["births,deaths", "births, deaths", "2024", "1.10"])
+@pytest.mark.parametrize(
+    ("command", "path", "answer"),
+    [
+        ("search-subjects", "subjects/search", "synthetic_subjects_g7"),
+        ("search-variables", "variables/search", "variables_search_population_en"),
+        ("search-units", "units/search", "synthetic_units_search"),
+    ],
+)
+def test_search_text_is_sent_as_typed(command, path, answer, text):
+    """This function checks that a search text with a comma, or a number, is not read as a Python value."""
+    add_route(path, last_page(load(answer)), params=query([("name", text)], page=0))
+    assert len(_csv(main([command, text]))) > 0
+
+
+@responses.activate
+def test_parent_unit_of_zeros_is_sent_whole():
+    """This function checks that Poland's id, twelve zeros, reaches the API as it is."""
+    poland = "0" * 12
+    page = last_page(load("units_level2_en"))
+    add_route("units", page, params=query([("parent-id", poland)], page=0))
+    assert len(_csv(main(["units", "--parent-id", poland]))) == 3
+
+
+@responses.activate
 def test_dictionary_commands():
     """This function checks that the dictionary commands print CSV."""
     add_route("levels", "levels", params=query())
