@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
 ### Changed
 
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
@@ -112,6 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   live smoke test, Sphinx docs, CI, docs and release-triggered publish
   workflows.
 
-[Unreleased]: https://github.com/hmorao95/gus-bdl-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/gus-bdl-client/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/hmorao95/gus-bdl-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hmorao95/gus-bdl-client/compare/eeec9d50e484...v0.2.0
 [0.1.0]: https://github.com/hmorao95/gus-bdl-client/tree/eeec9d50e484

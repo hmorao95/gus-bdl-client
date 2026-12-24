@@ -1,6 +1,6 @@
 [project]
 name = "gus-bdl-client"
-version = "0.2.0"
+version = "0.2.1"
 description = "A typed Python wrapper for the Statistics Poland (GUS) Local Data Bank (BDL) API."
 readme = "README.md"
 requires-python = ">=3.12"
