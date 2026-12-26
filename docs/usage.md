@@ -43,7 +43,8 @@ What the options mean:
 
 - `years` accepts one year (`2024`), a list (`[2020, 2024]`), a
   comma-separated string (`"2020,2024"`) or a range (`"2015-2024"`, both ends
-  included). `None` (the default) asks for every year.
+  included). `None` (the default) asks for every year; an empty selection
+  (`[]` or `""`) is an error.
 - `unit_level` is the territorial level: `0` Poland, `1` macroregions, `2`
   voivodeships, `3` regions, `4` subregions, `5` powiats, `6` gminas.
 - Unit ids are the BDL's 12-digit ids (`011200000000` is Małopolskie). Keep
@@ -75,6 +76,9 @@ and year:
 Rows are sorted by variable, unit, then date. `wide=True` gives, for
 `data_by_variable`, one row per unit (`unit_id`, `unit_name`, `teryt`) and one
 column per year; for `data_by_unit`, `date` and one column per variable id.
+The BDL leaves a variable it does not know out of a `data_by_unit` answer
+without an error, so a `UserWarning` names every variable that has no row in
+it; `data_by_variable` raises `NotFoundError` for such an id.
 `as_polars=True` returns a `polars.DataFrame` (install the `polars` extra:
 `pip install "gus-bdl-client[polars]"`).
 

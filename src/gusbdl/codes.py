@@ -113,8 +113,9 @@ def parse_years(years: int | str | Iterable[int] | None) -> list[int] | None:
         The years, or ``None`` when ``years`` is ``None``.
 
     Raises:
-        ValueError: If a year is not a four-digit number, or a range runs
-            backwards.
+        ValueError: If a year is not a four-digit number, a range runs
+            backwards, or no year is given (the API would answer an empty
+            selection with every year).
     """
     if years is None:
         return None
@@ -138,4 +139,7 @@ def parse_years(years: int | str | Iterable[int] | None) -> list[int] | None:
             msg = f"Years must be four-digit numbers, got {item!r}."
             raise ValueError(msg)
         out.add(int(text))
+    if not out:
+        msg = "Give at least one year, or leave years out (None) for every year."
+        raise ValueError(msg)
     return sorted(out)

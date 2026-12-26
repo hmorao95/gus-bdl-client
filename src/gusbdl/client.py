@@ -13,7 +13,10 @@ TERYT codes and the BDL's attribute flags, or as a wide pivot.
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import re  # For the Retry-After pattern
+import warnings  # For naming the variables an answer leaves out
 from importlib import metadata  # For the installed version in the User-Agent
+from numbers import Real  # For variable ids that are numbers
+from pathlib import Path  # For the package folder, skipped in warnings
 from typing import (
     TYPE_CHECKING,  # For type-only imports
     Any,  # For untyped JSON values
@@ -125,6 +128,9 @@ _log = package_logger("gusbdl")
 
 # The Retry-After the API sends with HTTP 429: "21724 sec".
 _SECONDS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)?\s*$", re.IGNORECASE)
+
+# Warnings point at the first line outside this folder: the caller's.
+_PACKAGE = str(Path(__file__).parent)
 
 _HTTP_TOO_MANY = 429
 _HTTP_NOT_FOUND = 404
@@ -558,8 +564,9 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such variable.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
-        return dict(self._get(f"variables/{int(var_id)}"))
+            ValueError: If ``var_id`` is not a whole number.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get and _var_id
+        return dict(self._get(f"variables/{_var_id(var_id)}"))
 
     # -- units -------------------------------------------------------------
 
@@ -764,7 +771,10 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such variable.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
+            ValueError: If ``var_id`` is not a whole number, or ``years`` is
+                empty or malformed.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get, _var_id and parse_years
+        variable_id = _var_id(var_id)
         params: list[tuple[str, str]] = []
         if unit_level is not None:
             params.append(("unit-level", str(int(unit_level))))
@@ -773,10 +783,10 @@ class BDLClient(BaseClient):
         if aggregate_id is not None:
             params.append(("aggregate-id", str(int(aggregate_id))))
         params.extend(("year", str(y)) for y in parse_years(years) or [])
-        head, results = self._paged(f"data/by-variable/{int(var_id)}", params)
+        head, results = self._paged(f"data/by-variable/{variable_id}", params)
         measure = self._measure_name(head.get("measureUnitId"))
         rows = [
-            _row(value, str(var_id), unit, measure, mask_missing=mask_missing)
+            _row(value, str(variable_id), unit, measure, mask_missing=mask_missing)
             for unit in results
             for value in unit.get("values") or []
         ]
@@ -784,7 +794,7 @@ class BDLClient(BaseClient):
         _log.info(
             "Fetched %d values of variable %s for %d units",
             len(frame),
-            var_id,
+            variable_id,
             len(results),
         )
         if wide:
@@ -834,11 +844,16 @@ class BDLClient(BaseClient):
         Variables are asked for 50 at a time, plus one request for the names
         of the units of measurement (once per client).
 
+        The API leaves out a variable it does not know without an error (in
+        :meth:`data_by_variable` such an id is a :class:`NotFoundError`), so a
+        ``UserWarning`` names the variables that have no row in the answer.
+
         Args:
             unit_id: The 12-digit BDL unit id, such as ``"011200000000"``.
             var_ids: One variable id, a comma-separated string, or an
                 iterable of ids.
-            years: The years (see :func:`parse_years`); ``None`` for all.
+            years: The years (see :func:`parse_years`); ``None`` for all, and
+                an empty selection is an error.
             aggregate_id: The aggregation level (see :meth:`aggregates`).
             mask_missing: Turn the values flagged as not available into NaN.
             wide: Pivot to ``date`` plus one column per variable id.
@@ -851,7 +866,8 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such unit.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
+            ValueError: If ``var_ids`` or ``years`` is empty or malformed.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get, _var_ids and parse_years
         ids = _var_ids(var_ids)
         base: list[tuple[str, str]] = []
         if aggregate_id is not None:
@@ -876,12 +892,21 @@ class BDLClient(BaseClient):
                     for value in variable.get("values") or []
                 )
         frame = _tidy(rows)
+        received = set(frame["variable_id"])
         _log.info(
             "Fetched %d values of %d variables for unit %s",
             len(frame),
-            len(ids),
+            len(received),
             unit_id,
         )
+        if missing := [str(v) for v in ids if str(v) not in received]:
+            # A log record alone is not shown unless the caller set up logging.
+            msg = (
+                f"No data came back for variable(s) {', '.join(missing)} of unit "
+                f"{unit_id}: the BDL does not know the id, or has no data for this "
+                "unit and these years."
+            )
+            warnings.warn(msg, UserWarning, skip_file_prefixes=(_PACKAGE,))
         if wide:
             frame = _variables_by_date(frame)
         return _to_polars(frame, "gus-bdl-client") if as_polars else frame
@@ -1106,6 +1131,32 @@ def _variable_params(
     return params
 
 
+def _var_id(var_id: Any) -> int:
+    """
+    This function reads one variable id.
+
+    pandas turns a column of ids with a gap into decimals, so ``72305.0`` is
+    taken as ``72305``; ``72305.7`` is refused rather than cut.
+
+    Args:
+        var_id: The id, as a whole number or its text.
+
+    Returns:
+        The id.
+
+    Raises:
+        ValueError: If it is not a whole number.
+    """
+    number = isinstance(var_id, Real) and not isinstance(var_id, bool)
+    if number and float(var_id).is_integer():
+        return int(var_id)
+    text = str(var_id).strip()
+    if not text.isdecimal():
+        msg = f"Variable ids must be whole numbers, got {var_id!r}."
+        raise ValueError(msg)
+    return int(text)
+
+
 def _var_ids(var_ids: int | str | Iterable[int | str]) -> list[int]:
     """
     This function turns the ``var_ids`` argument into a list of distinct ids.
@@ -1119,19 +1170,13 @@ def _var_ids(var_ids: int | str | Iterable[int | str]) -> list[int]:
     Raises:
         ValueError: If no id is given or one is not a whole number.
     """
-    if isinstance(var_ids, int):
+    if isinstance(var_ids, (int, Real)):
         raw: list[Any] = [var_ids]
     elif isinstance(var_ids, str):
         raw = [p for p in var_ids.split(",") if p.strip()]
     else:
         raw = list(var_ids)
-    ids: list[int] = []
-    for item in raw:
-        text = str(item).strip()
-        if not text.isdigit():
-            msg = f"Variable ids must be whole numbers, got {item!r}."
-            raise ValueError(msg)
-        ids.append(int(text))
+    ids = [_var_id(item) for item in raw]
     if not ids:
         msg = "Give at least one variable id."
         raise ValueError(msg)

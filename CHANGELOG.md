@@ -27,6 +27,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer ends with an empty line either. **Stored files** made with `>` on
   Windows: run the command again, or remove the blank lines. Files written with
   `--output` are not affected.
+- `data_by_unit` gives a `UserWarning` that names every variable asked for that
+  has no row in the answer. The BDL leaves an unknown id out without an error,
+  so a mistyped one went unnoticed. The `INFO` log line counts the variables
+  received, not those asked for. **Stored files** from `data_by_unit`: check
+  that every variable you asked for is in them.
+- An empty selection of years (`years=[]`, `""`, an empty range, `--years ""`)
+  raises `ValueError` before any request. It fetched every year. **Stored
+  files**: only one to which such an answer was appended has repeated or
+  unwanted years; fetch that one again.
+- `data_by_variable` labels a variable id that pandas turned into a decimal
+  (`72305.0`, from a column with a gap) as `72305` in `variable_id`; it wrote
+  `72305.0`. `data_by_unit` takes such an id too. An id with decimals, such as
+  `72305.7`, is a `ValueError` in both, in `variable()` and on the command
+  line; it was cut to `72305`. **Stored files** with `.` in `variable_id`:
+  remove the `.0`; fetch the variable again if other digits follow the point.
 ### Changed
 
 - The lock file uses wrapkit 0.11.8. The accepted range (`wrapkit>=0.11,<0.12`)

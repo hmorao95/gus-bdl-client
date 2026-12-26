@@ -232,7 +232,9 @@ them generically.
   name, values: [{year: "2023", val: 3429632, attrId: 1}]}]}`. The year is a
   string.
 - `data/by-unit/{id}?var-id=&year=`: `{totalRecords, unitId, unitName,
-  aggregateId, results: [{id, measureUnitId, lastUpdate, values: [...]}]}`.
+  aggregateId, results: [{id, measureUnitId, lastUpdate, values: [...]}]}`. An
+  unknown `var-id` is left out of a 200 answer (seen 2026-12-25), so
+  `data_by_unit` warns.
 - **Errors**: `{"errors": [{errorResult, errorReason, errorSolution,
   errorCode, errorHelp}]}`; an unknown variable is HTTP 404 with `errorCode`
   3.

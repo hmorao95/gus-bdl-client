@@ -672,15 +672,20 @@ def test_data_by_unit(client):
 def test_data_by_unit_in_chunks(client):
     """This function checks that more than 50 variables are asked for in several requests."""
     ids = list(range(1, 53))
-    empty = {"totalRecords": 0, "unitId": KRAKOWSKI, "unitName": "X", "results": []}
+    head = {"unitId": KRAKOWSKI, "unitName": "X"}
     first = add_route(
-        f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params(ids[:50], years=())
+        f"data/by-unit/{KRAKOWSKI}",
+        {**head, "results": [_unit(i, None, {2024: 1}) for i in ids[1:50]]},
+        params=_by_unit_params(ids[:50], years=()),
     )
     second = add_route(
-        f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params(ids[50:], years=())
+        f"data/by-unit/{KRAKOWSKI}",
+        {**head, "results": [_unit(51, None, {2024: 1})]},
+        params=_by_unit_params(ids[50:], years=()),
     )
-    frame = client.data_by_unit(KRAKOWSKI, ids)
-    assert frame.empty
+    with pytest.warns(UserWarning, match=r"variable\(s\) 1, 52 of unit"):
+        frame = client.data_by_unit(KRAKOWSKI, ids)
+    assert len(frame) == 50
     assert first.call_count == second.call_count == 1
 
 
@@ -689,7 +694,8 @@ def test_data_by_unit_empty_wide(client):
     """This function checks that no data gives a wide frame with only ``date``."""
     empty = {"totalRecords": 0, "results": []}
     add_route(f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params([5], years=()))
-    wide = client.data_by_unit(KRAKOWSKI, 5, wide=True)
+    with pytest.warns(UserWarning, match=r"variable\(s\) 5 of unit"):
+        wide = client.data_by_unit(KRAKOWSKI, 5, wide=True)
     assert wide.columns.tolist() == ["date"]
 
 
@@ -741,6 +747,88 @@ def test_flagged_years_stay_in_date_order(client, as_polars):
     assert list(units["unit_id"]) == ["011200000000"] * 6 + ["012400000000"] * 6
     assert [d.year for d in variables["date"]] == [*years, *years]
     assert list(variables["variable_id"]) == ["5"] * 6 + ["7"] * 6
+
+
+@responses.activate
+def test_data_by_unit_names_the_variables_left_out(client, caplog):
+    """This function checks that a variable without values is named: the BDL just leaves it out."""
+    payload = {
+        "totalRecords": 2,
+        "unitId": KRAKOWSKI,
+        "results": [_unit(5, None, {2024: 1}), _unit(6, None, {})],
+    }
+    ids = [5, 6, 999999999]
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}", payload, params=_by_unit_params(ids, years=())
+    )
+    with (
+        caplog.at_level(logging.INFO, logger="gusbdl"),
+        pytest.warns(
+            UserWarning, match=r"variable\(s\) 6, 999999999 of unit"
+        ) as caught,
+    ):
+        frame = client.data_by_unit(KRAKOWSKI, ids)
+    assert frame["variable_id"].tolist() == ["5"]
+    # The warning points at the caller's line, not into the package.
+    assert [w.filename for w in caught] == [__file__]
+    assert "Fetched 1 values of 1 variables" in caplog.text
+    with pytest.warns(UserWarning, match="999999999"):
+        wide = client.data_by_unit(KRAKOWSKI, ids, wide=True)
+    assert wide.columns.tolist() == ["date", "5"]
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "years", [[], (), "", " , ", range(0), pd.Series(dtype="int64")]
+)
+def test_empty_years_are_refused_before_any_request(client, years):
+    """This function checks that an empty selection of years does not fetch every year."""
+    calls = [
+        lambda: client.data_by_variable(POPULATION, years=years),
+        lambda: client.data_by_unit(KRAKOWSKI, 5, years=years),
+        lambda: client.variables("P2137", years=years),
+        lambda: client.search_variables("population", years=years),
+        lambda: client.search_units("Bochnia", years=years),
+    ]
+    for call in calls:
+        with pytest.raises(ValueError, match="at least one year"):
+            call()
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_variable_id_from_a_column_with_gaps(client):
+    """This function checks that an id pandas made a float is labelled as the whole number it is."""
+    payload = {
+        "totalRecords": 1,
+        "unitId": KRAKOWSKI,
+        "results": [_unit(POPULATION, None, {2024: 1})],
+    }
+    by_variable = {"results": [_unit(KRAKOWSKI, "X", {2024: 1})]}
+    add_route(f"data/by-variable/{POPULATION}", by_variable, params=query(page=0))
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}", payload, params=_by_unit_params([72305], years=())
+    )
+    add_route(f"variables/{POPULATION}", "variable_72305_en", params=query())
+    column = pd.Series([POPULATION, None]).dropna()
+    assert column.dtype == "float64"
+    var_id = column.iloc[0]
+    assert client.data_by_variable(var_id)["variable_id"].tolist() == ["72305"]
+    assert client.data_by_unit(KRAKOWSKI, var_id)["variable_id"].tolist() == ["72305"]
+    assert client.data_by_unit(KRAKOWSKI, column)["variable_id"].tolist() == ["72305"]
+    assert client.variable(var_id)["id"] == POPULATION
+
+
+@responses.activate
+@pytest.mark.parametrize("bad", [72305.7, float("nan"), "72305.7", True, None])
+def test_variable_id_must_be_a_whole_number(client, bad):
+    """This function checks that an id with decimals is refused, not cut to another variable."""
+    for call in (client.data_by_variable, client.variable):
+        with pytest.raises(ValueError, match="whole numbers"):
+            call(bad)
+    with pytest.raises(ValueError, match="whole numbers"):
+        client.data_by_unit(KRAKOWSKI, [bad])
+    assert len(responses.calls) == 0
 
 
 def test_var_ids():

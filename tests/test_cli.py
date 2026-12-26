@@ -266,6 +266,40 @@ def test_redirected_csv_has_no_blank_lines(command, monkeypatch):
 
 
 @responses.activate
+def test_variable_left_out_is_named_in_a_warning(capsys):
+    """This function checks that a mistyped variable id is named, but not in the printed CSV."""
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}",
+        "data_by_unit_011212000000_en",
+        params=query(
+            [("var-id", "72305"), ("var-id", "60559"), ("var-id", "999999999")], page=0
+        ),
+    )
+    add_measures()
+    with pytest.warns(UserWarning, match="999999999"):
+        main(["data-by-unit", KRAKOWSKI, "72305", "60559", "999999999"])
+    assert "999999999" not in capsys.readouterr().out
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["72305", "--years", ""], "at least one year"),
+        (["72305.7"], "whole numbers"),
+        (["abc"], "whole numbers"),
+    ],
+)
+def test_bad_arguments_exit_1_without_a_request(args, message, capsys):
+    """This function checks that empty years and a variable id with decimals are refused."""
+    with pytest.raises(SystemExit) as info:
+        main(["data-by-variable", *args])
+    assert info.value.code == 1
+    assert message in capsys.readouterr().err
+    assert len(responses.calls) == 0
+
+
+@responses.activate
 def test_expected_error_exits_1(capsys):
     """This function checks that an API error prints one line and exits 1."""
     add_route(f"variables/{POPULATION}", "error_not_found", status=404)

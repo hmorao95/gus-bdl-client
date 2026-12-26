@@ -416,7 +416,7 @@ class BDLCLI:
         """
         with self._client() as client:
             frame = client.data_by_variable(
-                int(var_id),
+                var_id,
                 unit_level=unit_level,
                 years=_years(years),
                 unit_parent_id=as_text(unit_parent_id),
@@ -441,7 +441,8 @@ class BDLCLI:
 
         Args:
             unit_id: The 12-digit unit id (quote it, so the leading zero stays).
-            *var_ids: The variable ids.
+            *var_ids: The variable ids. One without data in the answer is
+                named in a warning on stderr.
             years: The years (``2024``, ``2020,2024`` or ``2015-2020``).
             aggregate_id: The aggregation level.
             wide: ``date`` plus one column per variable.
