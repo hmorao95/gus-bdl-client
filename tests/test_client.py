@@ -750,6 +750,35 @@ def test_flagged_years_stay_in_date_order(client, as_polars):
 
 
 @responses.activate
+def test_gminas_without_their_parts_add_up(client):
+    """This function checks the documented filter that counts everybody in a gmina once."""
+    gminas = {
+        "totalRecords": 5,
+        "results": [
+            {
+                "id": unit_id,
+                "name": name,
+                "values": [{"year": "2024", "val": people, "attrId": 1}],
+            }
+            for unit_id, name, people in (
+                ("011212099011", "Town", 30),  # an urban gmina
+                ("011212099022", "Village", 5),  # a rural gmina
+                ("011212099033", "Both", 14),  # an urban-rural gmina
+                ("011212099034", "Both - urban area", 3),  # its town
+                ("011212099035", "Both - rural area", 11),  # its rural part
+            )
+        ],
+    }
+    params = query([("unit-level", "6"), ("year", "2024")], page=0)
+    add_route(f"data/by-variable/{POPULATION}", gminas, params=params)
+    frame = client.data_by_variable(POPULATION, unit_level=6, years=2024)
+    # Nothing the BDL sends is dropped: the choice is the caller's.
+    assert len(frame) == 5
+    once = frame[frame["unit_id"].str[-1].isin(["1", "2", "3"])]
+    assert once["value"].sum() == 49
+
+
+@responses.activate
 def test_data_by_unit_names_the_variables_left_out(client, caplog):
     """This function checks that a variable without values is named: the BDL just leaves it out."""
     payload = {

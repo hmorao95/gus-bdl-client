@@ -42,6 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `72305.7`, is a `ValueError` in both, in `variable()` and on the command
   line; it was cut to `72305`. **Stored files** with `.` in `variable_id`:
   remove the `.0`; fetch the variable again if other digits follow the point.
+- Documentation: level 6 is not just the 2,477 gminas. The BDL also returns the
+  urban and the rural part of each urban-rural gmina, and the former ids of
+  gminas that changed type: 4,180 units and 42 requests for population in every
+  year, not 25 requests. A sum over the level counts the people of urban-rural
+  gminas twice. The README, the usage guide and the docstrings now say so and
+  give the line that keeps the whole gminas. The rows returned are the same as
+  before. **Stored files** hold what the BDL sent; compute totals and means of
+  level 6 again from the ids ending in `1`, `2` or `3`.
+- Documentation: `unit_level=None` returns every level in one frame;
+  `units(parent_id)` returns the units of every level below the parent, not
+  only its children; and with `lang="en"` some words in the unit names are
+  translated, so join on `unit_id`.
+
 ### Changed
 
 - The lock file uses wrapkit 0.11.8. The accepted range (`wrapkit>=0.11,<0.12`)

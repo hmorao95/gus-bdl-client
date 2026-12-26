@@ -198,8 +198,10 @@ class BDLClient(BaseClient):
 
         Args:
             lang: Language of names and labels, ``"en"`` (default) or ``"pl"``
-                (case-insensitive). Unit names and the level names are Polish
-                either way.
+                (case-insensitive). The level names are always Polish. Unit
+                names are Polish too, but with ``"en"`` some words in them are
+                translated (``POLAND``, ``Nowy Wiśnicz - urban area``), so
+                join on unit ids, not on names.
             client_id: The free BDL API key, sent as the ``X-ClientId`` header
                 for the higher registered limits. When ``None`` (default) it is
                 read from the ``GUS_BDL_CLIENT_ID`` environment variable; an
@@ -577,9 +579,13 @@ class BDLClient(BaseClient):
         This method lists territorial units, by parent and/or level.
 
         Args:
-            parent_id: Only the units directly below this unit.
-            level: Only units of this level (see :data:`~gusbdl.codes.LEVELS`); the 2,477
-                gminas (level 6) take 25 requests.
+            parent_id: Only units below this unit, at every level: for a
+                voivodeship its regions, subregions, powiats and gminas. Add
+                ``level`` for one level, or keep the rows whose ``parent_id``
+                is this unit for those right under it.
+            level: Only units of this level (see :data:`~gusbdl.codes.LEVELS`).
+                Level 6 also lists the urban and the rural part of each
+                urban-rural gmina (see :meth:`data_by_variable`).
 
         Returns:
             One row per unit: ``id`` (the 12-digit BDL id), ``name``,
@@ -605,12 +611,14 @@ class BDLClient(BaseClient):
         This method finds territorial units whose name contains a text.
 
         Args:
-            name: A fragment of the unit name (unit names are Polish, and
-                upper-case for voivodeships and subregions).
+            name: A fragment of the unit name. Names are Polish, upper-case
+                for voivodeships and subregions; with ``lang="en"`` some words
+                in them are translated.
             level: Only units of this level.
             years: Only units that existed in these years.
-            kind: Only units of this kind (the gmina type digit, such as
-                ``"1"`` urban, ``"2"`` rural, ``"3"`` urban-rural).
+            kind: Only units of this kind (the gmina type digit: ``"1"``
+                urban, ``"2"`` rural, ``"3"`` urban-rural, and ``"4"`` the
+                urban and ``"5"`` the rural part of an urban-rural gmina).
 
         Returns:
             The matching units, as :meth:`units` returns them.
@@ -745,14 +753,29 @@ class BDLClient(BaseClient):
         """
         This method fetches one variable for many territorial units.
 
-        One request per 100 units (the 2,477 gminas take 25), plus one for the
-        names of the units of measurement (once per client).
+        One request per 100 units, plus one for the names of the units of
+        measurement (once per client). Population (``72305``) at level 6 takes
+        about 40 for one year and 42 for every year.
+
+        Level 6 holds more than the whole gminas: the BDL also returns the
+        urban part (id ending in ``4``) and the rural part (``5``) of each
+        urban-rural gmina (``3``), so a sum over the level counts their people
+        twice. Every row is passed on; to count everybody once, keep the urban
+        (``1``), rural (``2``) and urban-rural (``3``) gminas::
+
+            units = client.data_by_variable(72305, unit_level=6, years=2024)
+            gminas = units[units["unit_id"].str[-1].isin(["1", "2", "3"])]
+
+        A gmina that changed its type has a new id from that year on, and the
+        old id keeps the years before.
 
         Args:
             var_id: The variable id, such as ``72305`` (population, total).
             unit_level: The territorial level (see :data:`~gusbdl.codes.LEVELS`), such as
-                ``2`` for voivodeships; ``None`` for the API's default.
-            years: The years (see :func:`parse_years`); ``None`` for all.
+                ``2`` for voivodeships. With ``None`` the API returns every
+                level, from Poland to the gminas, in one frame.
+            years: The years (see :func:`parse_years`); ``None`` for all, and
+                an empty selection is an error.
             unit_parent_id: Only units below this unit (12-digit id).
             aggregate_id: The aggregation level (see :meth:`aggregates`).
             mask_missing: Turn the values flagged as not available

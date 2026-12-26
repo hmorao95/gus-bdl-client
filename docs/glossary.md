@@ -23,7 +23,8 @@ territorial unit
 level
   The territorial level of a unit or of the data: `0` Poland, `1`
   macroregions, `2` voivodeships, `3` regions, `4` subregions, `5` powiats,
-  `6` gminas.
+  `6` gminas, with the urban and the rural part of each urban-rural gmina as
+  units of their own.
 
 TERYT
   The official register of Poland's territorial division: 2 digits for a

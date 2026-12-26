@@ -298,8 +298,9 @@ class BDLCLI:
         This method lists territorial units, with their TERYT codes.
 
         Args:
-            parent_id: Only the units directly below this 12-digit id.
-            level: Only units of this level (0 Poland ... 6 gmina).
+            parent_id: Only units below this 12-digit id, at every level.
+            level: Only units of this level (0 Poland ... 6 gmina, with the
+                urban and rural part of each urban-rural gmina).
 
         Returns:
             The units as CSV text.
@@ -321,7 +322,8 @@ class BDLCLI:
             name: The text.
             level: Only units of this level.
             years: Only units that existed in these years.
-            kind: Only units of this kind (gmina type digit).
+            kind: Only units of this kind (gmina type digit: 1 urban, 2 rural,
+                3 urban-rural, 4 and 5 its urban and rural part).
 
         Returns:
             The matching units as CSV text.
@@ -401,7 +403,9 @@ class BDLCLI:
         Args:
             var_id: The variable id.
             unit_level: The territorial level (2 voivodeships, 5 powiats, 6
-                gminas, ...).
+                gminas, ...); every level when omitted. Level 6 also has the
+                urban and the rural part of each urban-rural gmina (unit ids
+                ending in 4 and 5): leave them out of a sum.
             years: The years (``2024``, ``2020,2024`` or ``2015-2020``).
             unit_parent_id: Only units below this 12-digit id.
             aggregate_id: The aggregation level.
