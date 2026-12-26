@@ -13,7 +13,10 @@ TERYT codes and the BDL's attribute flags, or as a wide pivot.
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import re  # For the Retry-After pattern
+import warnings  # For naming the variables an answer leaves out
 from importlib import metadata  # For the installed version in the User-Agent
+from numbers import Real  # For variable ids that are numbers
+from pathlib import Path  # For the package folder, skipped in warnings
 from typing import (
     TYPE_CHECKING,  # For type-only imports
     Any,  # For untyped JSON values
@@ -126,6 +129,11 @@ _log = package_logger("gusbdl")
 # The Retry-After the API sends with HTTP 429: "21724 sec".
 _SECONDS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)?\s*$", re.IGNORECASE)
 
+# Warnings point at the first line outside this folder: the caller's.
+_PACKAGE = str(Path(__file__).parent)
+# How many variables without data a warning names; it only counts the others.
+_NAMED = 10
+
 _HTTP_TOO_MANY = 429
 _HTTP_NOT_FOUND = 404
 
@@ -192,8 +200,10 @@ class BDLClient(BaseClient):
 
         Args:
             lang: Language of names and labels, ``"en"`` (default) or ``"pl"``
-                (case-insensitive). Unit names and the level names are Polish
-                either way.
+                (case-insensitive). The level names are always Polish. Unit
+                names are Polish too, but with ``"en"`` some words in them are
+                translated (``POLAND``, ``Nowy Wiśnicz - urban area``), so
+                join on unit ids, not on names.
             client_id: The free BDL API key, sent as the ``X-ClientId`` header
                 for the higher registered limits. When ``None`` (default) it is
                 read from the ``GUS_BDL_CLIENT_ID`` environment variable; an
@@ -558,8 +568,9 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such variable.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
-        return dict(self._get(f"variables/{int(var_id)}"))
+            ValueError: If ``var_id`` is not a whole number.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get and _var_id
+        return dict(self._get(f"variables/{_var_id(var_id)}"))
 
     # -- units -------------------------------------------------------------
 
@@ -570,9 +581,13 @@ class BDLClient(BaseClient):
         This method lists territorial units, by parent and/or level.
 
         Args:
-            parent_id: Only the units directly below this unit.
-            level: Only units of this level (see :data:`~gusbdl.codes.LEVELS`); the 2,477
-                gminas (level 6) take 25 requests.
+            parent_id: Only units below this unit, at every level: for a
+                voivodeship its regions, subregions, powiats and gminas. Add
+                ``level`` for one level, or keep the rows whose ``parent_id``
+                is this unit for those right under it.
+            level: Only units of this level (see :data:`~gusbdl.codes.LEVELS`).
+                Level 6 also lists the urban and the rural part of each
+                urban-rural gmina (see :meth:`data_by_variable`).
 
         Returns:
             One row per unit: ``id`` (the 12-digit BDL id), ``name``,
@@ -598,12 +613,14 @@ class BDLClient(BaseClient):
         This method finds territorial units whose name contains a text.
 
         Args:
-            name: A fragment of the unit name (unit names are Polish, and
-                upper-case for voivodeships and subregions).
+            name: A fragment of the unit name. Names are Polish, upper-case
+                for voivodeships and subregions; with ``lang="en"`` some words
+                in them are translated.
             level: Only units of this level.
             years: Only units that existed in these years.
-            kind: Only units of this kind (the gmina type digit, such as
-                ``"1"`` urban, ``"2"`` rural, ``"3"`` urban-rural).
+            kind: Only units of this kind (the gmina type digit: ``"1"``
+                urban, ``"2"`` rural, ``"3"`` urban-rural, and ``"4"`` the
+                urban and ``"5"`` the rural part of an urban-rural gmina).
 
         Returns:
             The matching units, as :meth:`units` returns them.
@@ -738,14 +755,32 @@ class BDLClient(BaseClient):
         """
         This method fetches one variable for many territorial units.
 
-        One request per 100 units (the 2,477 gminas take 25), plus one for the
-        names of the units of measurement (once per client).
+        One request per 100 units, plus one for the names of the units of
+        measurement (once per client). Population (``72305``) at level 6 takes
+        about 40 for one year and 42 for every year.
+
+        Level 6 holds more than the whole gminas: the BDL also returns the
+        urban part (id ending in ``4``) and the rural part (``5``) of each
+        urban-rural gmina (``3``), so a sum over the level counts their people
+        twice. Every row is passed on; to count everybody once, keep the urban
+        (``1``), rural (``2``) and urban-rural (``3``) gminas::
+
+            units = client.data_by_variable(72305, unit_level=6, years=2024)
+            gminas = units[units["unit_id"].str[-1].isin(["1", "2", "3"])]
+
+        The filter is for level 6 only: the ids of the levels above end in
+        ``0``, and their units are not split this way.
+
+        A gmina that changed its type has a new id from that year on, and the
+        old id keeps the years before.
 
         Args:
             var_id: The variable id, such as ``72305`` (population, total).
             unit_level: The territorial level (see :data:`~gusbdl.codes.LEVELS`), such as
-                ``2`` for voivodeships; ``None`` for the API's default.
-            years: The years (see :func:`parse_years`); ``None`` for all.
+                ``2`` for voivodeships. With ``None`` the API returns every
+                level, from Poland to the gminas, in one frame.
+            years: The years (see :func:`parse_years`); ``None`` for all, and
+                an empty selection is an error.
             unit_parent_id: Only units below this unit (12-digit id).
             aggregate_id: The aggregation level (see :meth:`aggregates`).
             mask_missing: Turn the values flagged as not available
@@ -764,7 +799,10 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such variable.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
+            ValueError: If ``var_id`` is not a whole number, or ``years`` is
+                empty or malformed.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get, _var_id and parse_years
+        variable_id = _var_id(var_id)
         params: list[tuple[str, str]] = []
         if unit_level is not None:
             params.append(("unit-level", str(int(unit_level))))
@@ -773,10 +811,10 @@ class BDLClient(BaseClient):
         if aggregate_id is not None:
             params.append(("aggregate-id", str(int(aggregate_id))))
         params.extend(("year", str(y)) for y in parse_years(years) or [])
-        head, results = self._paged(f"data/by-variable/{int(var_id)}", params)
+        head, results = self._paged(f"data/by-variable/{variable_id}", params)
         measure = self._measure_name(head.get("measureUnitId"))
         rows = [
-            _row(value, str(var_id), unit, measure, mask_missing=mask_missing)
+            _row(value, str(variable_id), unit, measure, mask_missing=mask_missing)
             for unit in results
             for value in unit.get("values") or []
         ]
@@ -784,7 +822,7 @@ class BDLClient(BaseClient):
         _log.info(
             "Fetched %d values of variable %s for %d units",
             len(frame),
-            var_id,
+            variable_id,
             len(results),
         )
         if wide:
@@ -834,11 +872,21 @@ class BDLClient(BaseClient):
         Variables are asked for 50 at a time, plus one request for the names
         of the units of measurement (once per client).
 
+        The API leaves out a variable it does not know without an error (in
+        :meth:`data_by_variable` such an id is a :class:`NotFoundError`), so a
+        ``UserWarning`` names the variables that have no row in the answer. It
+        comes once per call, with the first ten ids and the number of the
+        others, and also for a variable that only has no data for these years.
+        To switch it off::
+
+            warnings.filterwarnings("ignore", message="No data came back")
+
         Args:
             unit_id: The 12-digit BDL unit id, such as ``"011200000000"``.
             var_ids: One variable id, a comma-separated string, or an
                 iterable of ids.
-            years: The years (see :func:`parse_years`); ``None`` for all.
+            years: The years (see :func:`parse_years`); ``None`` for all, and
+                an empty selection is an error.
             aggregate_id: The aggregation level (see :meth:`aggregates`).
             mask_missing: Turn the values flagged as not available into NaN.
             wide: Pivot to ``date`` plus one column per variable id.
@@ -851,7 +899,8 @@ class BDLClient(BaseClient):
 
         Raises:
             NotFoundError: If there is no such unit.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get
+            ValueError: If ``var_ids`` or ``years`` is empty or malformed.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _get, _var_ids and parse_years
         ids = _var_ids(var_ids)
         base: list[tuple[str, str]] = []
         if aggregate_id is not None:
@@ -876,12 +925,24 @@ class BDLClient(BaseClient):
                     for value in variable.get("values") or []
                 )
         frame = _tidy(rows)
+        received = set(frame["variable_id"])
         _log.info(
             "Fetched %d values of %d variables for unit %s",
             len(frame),
-            len(ids),
+            len(received),
             unit_id,
         )
+        if missing := [str(v) for v in ids if str(v) not in received]:
+            # A log record alone is not shown unless the caller set up logging.
+            names = ", ".join(missing[:_NAMED])
+            if len(missing) > _NAMED:
+                names += f" and {len(missing) - _NAMED} more"
+            msg = (
+                f"No data came back for variable(s) {names} of unit {unit_id}: "
+                "the BDL does not know the id, or has no data for this unit and "
+                "these years."
+            )
+            warnings.warn(msg, UserWarning, skip_file_prefixes=(_PACKAGE,))
         if wide:
             frame = _variables_by_date(frame)
         return _to_polars(frame, "gus-bdl-client") if as_polars else frame
@@ -1106,6 +1167,31 @@ def _variable_params(
     return params
 
 
+def _var_id(var_id: Any) -> int:
+    """
+    This function reads one variable id.
+
+    pandas turns a column of ids with a gap into decimals, so ``72305.0`` is
+    taken as ``72305``; ``72305.7`` is refused rather than cut.
+
+    Args:
+        var_id: The id, as a whole number or its text.
+
+    Returns:
+        The id.
+
+    Raises:
+        ValueError: If it is not a whole number.
+    """
+    text = str(var_id).strip()
+    if isinstance(var_id, Real):
+        text = text.removesuffix(".0")
+    if not text.isdecimal():
+        msg = f"Variable ids must be whole numbers, got {var_id!r}."
+        raise ValueError(msg)
+    return int(text)
+
+
 def _var_ids(var_ids: int | str | Iterable[int | str]) -> list[int]:
     """
     This function turns the ``var_ids`` argument into a list of distinct ids.
@@ -1119,19 +1205,13 @@ def _var_ids(var_ids: int | str | Iterable[int | str]) -> list[int]:
     Raises:
         ValueError: If no id is given or one is not a whole number.
     """
-    if isinstance(var_ids, int):
+    if isinstance(var_ids, (int, Real)):
         raw: list[Any] = [var_ids]
     elif isinstance(var_ids, str):
         raw = [p for p in var_ids.split(",") if p.strip()]
     else:
         raw = list(var_ids)
-    ids: list[int] = []
-    for item in raw:
-        text = str(item).strip()
-        if not text.isdigit():
-            msg = f"Variable ids must be whole numbers, got {item!r}."
-            raise ValueError(msg)
-        ids.append(int(text))
+    ids = [_var_id(item) for item in raw]
     if not ids:
         msg = "Give at least one variable id."
         raise ValueError(msg)
@@ -1208,8 +1288,12 @@ def _tidy(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return empty_tidy(TIDY_DIMS)
     # wrapkit applies the column order and dtypes (a missing name, flag or unit
-    # becomes <NA>, a null value NaN) and the sort by the dimensions, then date.
-    return tidy_frame(pd.DataFrame(rows), TIDY_DIMS)
+    # becomes <NA>, a null value NaN). It sorts by every dimension before the
+    # date, the attribute flags included, which would take a flagged year out of
+    # its place in the series.
+    frame = tidy_frame(pd.DataFrame(rows), TIDY_DIMS)
+    order = ["variable_id", "unit_id", "date"]
+    return frame.sort_values(order, kind="stable").reset_index(drop=True)
 
 
 def _units_by_year(frame: pd.DataFrame) -> pd.DataFrame:

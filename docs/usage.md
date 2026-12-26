@@ -19,6 +19,7 @@ with BDLClient(lang="en") as client:
 
     # Territorial units, with TERYT codes.
     client.units(level=2)  # the 16 voivodeships
+    client.units("011212000000")  # all units below a subregion, at every level
     client.search_units("Kraków", level=6)
     client.unit("011212001011")
 
@@ -43,9 +44,13 @@ What the options mean:
 
 - `years` accepts one year (`2024`), a list (`[2020, 2024]`), a
   comma-separated string (`"2020,2024"`) or a range (`"2015-2024"`, both ends
-  included). `None` (the default) asks for every year.
+  included). `None` (the default) asks for every year; an empty selection
+  (`[]` or `""`) is an error.
 - `unit_level` is the territorial level: `0` Poland, `1` macroregions, `2`
-  voivodeships, `3` regions, `4` subregions, `5` powiats, `6` gminas.
+  voivodeships, `3` regions, `4` subregions, `5` powiats, `6` gminas (read
+  [Gminas and their parts](#gminas-and-their-parts) before you add them up).
+  With `None` (the default) the BDL returns every level, from Poland to the
+  gminas, in one frame.
 - Unit ids are the BDL's 12-digit ids (`011200000000` is Małopolskie). Keep
   them as text: the leading zero matters.
 - `mask_missing=True` (the default) turns the values flagged as not available,
@@ -53,7 +58,10 @@ What the options mean:
   [Attribute flags](#attribute-flags)); `mask_missing=False` keeps the API's
   placeholder (usually 0).
 - `lang` selects the language of names and labels, `"en"` (default) or
-  `"pl"`. Unit names and the level names are Polish either way.
+  `"pl"`. The level names are always Polish. Unit names are Polish too, but
+  with `"en"` the BDL translates some words in them: unit `011212001064` is
+  `Nowy Wiśnicz - urban area` in English and `Nowy Wiśnicz - miasto` in
+  Polish. Join files on `unit_id`, not on `unit_name`.
 
 ## Tidy output
 
@@ -75,6 +83,12 @@ and year:
 Rows are sorted by variable, unit, then date. `wide=True` gives, for
 `data_by_variable`, one row per unit (`unit_id`, `unit_name`, `teryt`) and one
 column per year; for `data_by_unit`, `date` and one column per variable id.
+The BDL leaves a variable it does not know out of a `data_by_unit` answer
+without an error, so a `UserWarning` names the variables that have no row in
+it: one warning per call, with the first ten ids and the number of the others.
+A variable that only has no data for the unit or the years is named too.
+`warnings.filterwarnings("ignore", message="No data came back")` switches it
+off. `data_by_variable` raises `NotFoundError` for an unknown id.
 `as_polars=True` returns a `polars.DataFrame` (install the `polars` extra:
 `pip install "gus-bdl-client[polars]"`).
 
@@ -91,6 +105,40 @@ voivodeship, powiat, gmina and type digits are the TERYT code, so
 `011212001011` (Bochnia, an urban gmina) is TERYT `1201011` and
 `011200000000` (Małopolskie) is `12`. `gusbdl.teryt_code(unit_id)` does the
 conversion.
+
+### Gminas and their parts
+
+Level 6 holds more than the whole gminas. The BDL returns an urban-rural gmina
+three times: whole (its `unit_id` ends in `3`), its urban part (`4`) and its
+rural part (`5`). A sum or a mean over the level counts the people of these
+gminas twice. The client passes on every row; to count everybody once, keep
+the whole gminas, urban (`1`), rural (`2`) and urban-rural (`3`), as the BDL's
+own totals do:
+
+```python
+units = client.data_by_variable(72305, unit_level=6, years=2024)
+gminas = units[units["unit_id"].str[-1].isin(["1", "2", "3"])]
+gminas["value"].sum()
+```
+
+For the subregion Krakowski (ids beginning with `0112120`) in 2024, all the
+rows add up to 1,130,164 people and the whole gminas to 774,757, which is the
+BDL's own figure for the subregion.
+
+The filter is for level 6 only: the ids of the levels above end in `0`, and
+their units are not split this way. A city with powiat status comes once at each
+level: Kraków, 809,168 people in 2024, is `011212161000` among the powiats and
+`011212161011` among the gminas. In a frame of all levels (`unit_level=None`)
+the filter leaves the whole gminas; never add up units of different levels.
+
+For urban against rural areas, compare the ids ending in `1` or `4` with those
+ending in `2` or `5`. `client.units(level=6)` lists the same parts; there the
+column is called `id`.
+
+A gmina that changed its type has a new id from that year on, and the old id
+keeps the years before: Koszyce is `011212014022` until 2018 and
+`011212014023` from 2019. Population for every year therefore has 4,180 units
+at this level, and about 3,900 for 2024 alone.
 
 ### Attribute flags
 
@@ -150,8 +198,9 @@ BDLClient(requests_per_second=0.05)  # slower than the limit is fine
 ```
 
 How many requests a call takes: every list and data request asks for pages of
-100 records (the API's maximum). `data_by_variable` for the 2,477 gminas takes
-25 requests (about four minutes anonymously); for the 16 voivodeships, one.
+100 records (the API's maximum). Population (`72305`) at level 6 takes about 40
+requests for one year and 42 for every year (some six minutes anonymously);
+for the 16 voivodeships, one.
 The first data call of a client also fetches the list of units of measurement
 (one request). `subject_tree` takes one request per subject with children:
 start it from a category, not from the top.

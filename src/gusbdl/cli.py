@@ -113,15 +113,20 @@ def _years(value: Any) -> str | None:
 
 def _csv(frame: pd.DataFrame) -> str:
     """
-    This function renders a frame as CSV text, dates as ``YYYY-MM-DD``.
+    This function renders a frame as the CSV text Fire prints, dates as ``YYYY-MM-DD``.
+
+    Printing turns a line feed into the system's line end and Fire adds the
+    last one: pandas' own would leave a blank line after every row in output
+    redirected to a file on Windows.
 
     Args:
         frame: Any frame.
 
     Returns:
-        The CSV text.
+        The CSV text, without a line end after the last row.
     """
-    return frame.to_csv(index=False, date_format="%Y-%m-%d")
+    text = frame.to_csv(index=False, date_format="%Y-%m-%d", lineterminator="\n")
+    return text.removesuffix("\n")
 
 
 def _emit(frame: pd.DataFrame, output: str | None) -> str:
@@ -293,8 +298,9 @@ class BDLCLI:
         This method lists territorial units, with their TERYT codes.
 
         Args:
-            parent_id: Only the units directly below this 12-digit id.
-            level: Only units of this level (0 Poland ... 6 gmina).
+            parent_id: Only units below this 12-digit id, at every level.
+            level: Only units of this level (0 Poland ... 6 gmina, with the
+                urban and rural part of each urban-rural gmina).
 
         Returns:
             The units as CSV text.
@@ -316,7 +322,8 @@ class BDLCLI:
             name: The text.
             level: Only units of this level.
             years: Only units that existed in these years.
-            kind: Only units of this kind (gmina type digit).
+            kind: Only units of this kind (gmina type digit: 1 urban, 2 rural,
+                3 urban-rural, 4 and 5 its urban and rural part).
 
         Returns:
             The matching units as CSV text.
@@ -396,7 +403,9 @@ class BDLCLI:
         Args:
             var_id: The variable id.
             unit_level: The territorial level (2 voivodeships, 5 powiats, 6
-                gminas, ...).
+                gminas, ...); every level when omitted. Level 6 also has the
+                urban and the rural part of each urban-rural gmina (unit ids
+                ending in 4 and 5): leave them out of a sum.
             years: The years (``2024``, ``2020,2024`` or ``2015-2020``).
             unit_parent_id: Only units below this 12-digit id.
             aggregate_id: The aggregation level.
@@ -411,7 +420,7 @@ class BDLCLI:
         """
         with self._client() as client:
             frame = client.data_by_variable(
-                int(var_id),
+                var_id,
                 unit_level=unit_level,
                 years=_years(years),
                 unit_parent_id=as_text(unit_parent_id),
@@ -436,7 +445,8 @@ class BDLCLI:
 
         Args:
             unit_id: The 12-digit unit id (quote it, so the leading zero stays).
-            *var_ids: The variable ids.
+            *var_ids: The variable ids. One without data in the answer is
+                named in a warning on stderr.
             years: The years (``2024``, ``2020,2024`` or ``2015-2020``).
             aggregate_id: The aggregation level.
             wide: ``date`` plus one column per variable.

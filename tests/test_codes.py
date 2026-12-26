@@ -55,6 +55,13 @@ def test_parse_years_rejects(bad):
         parse_years(bad)
 
 
+@pytest.mark.parametrize("empty", [[], (), set(), range(0), "", " ", ","])
+def test_parse_years_refuses_an_empty_selection(empty):
+    """This function checks that no years at all is an error: only ``None`` means every year."""
+    with pytest.raises(ValueError, match="at least one year"):
+        parse_years(empty)
+
+
 def test_missing_attributes_are_known():
     """This function checks that every not-available flag is in the attribute table."""
     assert ATTRIBUTES.keys() >= MISSING_ATTRIBUTES

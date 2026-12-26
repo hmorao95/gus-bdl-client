@@ -3,6 +3,7 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import io  # For in-memory text and byte streams
+import os  # For the system's line ending
 import sys  # For swapping the standard streams
 
 import pandas as pd  # For reading CSV and Parquet output
@@ -237,6 +238,65 @@ def test_data_by_unit_command():
         ]
     )
     assert len(_csv(out)) == 4
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "command", [["levels"], ["data-by-variable", str(POPULATION), "--unit-level", "2"]]
+)
+def test_redirected_csv_has_no_blank_lines(command, monkeypatch):
+    """This function checks that CSV sent to a file on Windows has one line per row."""
+    add_route("levels", "levels", params=query())
+    add_route(
+        f"data/by-variable/{POPULATION}",
+        last_page(load("data_by_variable_72305_level2_en")),
+        params=query([("unit-level", "2")], page=0),
+    )
+    add_measures()
+    # A redirected stdout on Windows: text mode, "\n" written as "\r\n".
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, "utf-8", newline="\r\n", write_through=True)
+    monkeypatch.setattr(os, "linesep", "\r\n")
+    monkeypatch.setattr(sys, "stdout", stream)
+    main(command)
+    text = raw.getvalue().decode("utf-8")
+    assert "\r\r\n" not in text
+    assert text.endswith("\r\n")
+    assert all(text.splitlines())
+
+
+@responses.activate
+def test_variable_left_out_is_named_in_a_warning(capsys):
+    """This function checks that a mistyped variable id is named, but not in the printed CSV."""
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}",
+        "data_by_unit_011212000000_en",
+        params=query(
+            [("var-id", "72305"), ("var-id", "60559"), ("var-id", "999999999")], page=0
+        ),
+    )
+    add_measures()
+    with pytest.warns(UserWarning, match="999999999"):
+        main(["data-by-unit", KRAKOWSKI, "72305", "60559", "999999999"])
+    assert "999999999" not in capsys.readouterr().out
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["72305", "--years", ""], "at least one year"),
+        (["72305.7"], "whole numbers"),
+        (["abc"], "whole numbers"),
+    ],
+)
+def test_bad_arguments_exit_1_without_a_request(args, message, capsys):
+    """This function checks that empty years and a variable id with decimals are refused."""
+    with pytest.raises(SystemExit) as info:
+        main(["data-by-variable", *args])
+    assert info.value.code == 1
+    assert message in capsys.readouterr().err
+    assert len(responses.calls) == 0
 
 
 @responses.activate

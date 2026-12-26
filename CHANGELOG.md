@@ -7,6 +7,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tidy rows are in the documented order: variable, unit, then date. In every
+  version so far the rows of a unit were sorted by attribute flag before the
+  date, so a year with another flag than the rest (not available, preliminary,
+  methodological change and so on) stood outside its series, usually at the
+  end, and `diff()`, `shift()` or `tail()` used the wrong year without a
+  message. The wide shape was right.
+  **Stored files**: the rows and values are right, only their order is not, so
+  nothing has to be fetched again. The files to look at are tidy ones in which
+  the `date` of a unit goes back. Sort them, and run lags, differences and
+  "last value" computations on them again. Read every column as text, or pandas
+  drops the leading zero of the unit ids and sorts the variables as numbers:
+
+  ```python
+  table = pd.read_csv("old.csv", dtype=str, keep_default_na=False)
+  table = table.sort_values(["variable_id", "unit_id", "date"])
+  table.to_csv("old.csv", index=False)
+  ```
+
+  This gives the rows and the order of a file fetched now. A program that puts
+  an old file and a new one side by side by row number must match them on these
+  three columns instead.
+- CSV printed by the command line and redirected to a file on Windows no longer
+  has a blank line after every row (in Git Bash, an extra carriage return at the
+  end of every line: `\r\r\n`). pandas skips them; polars read them as rows, or
+  the last column as text. The text no longer ends with an empty line either.
+  **Stored files** made with `>` on Windows: run the command again, or read and
+  write the file with pandas as above, which removes both (leave the sorting out
+  for anything but a tidy file, and add `encoding="utf-16"` to `read_csv` if
+  Windows PowerShell stored the file that way). Files written with `--output`
+  are not affected.
+- `data_by_unit` gives a `UserWarning` that names the variables asked for that
+  have no row in the answer. The BDL leaves an unknown id out without an error,
+  so a mistyped one went unnoticed. It is one warning per call, with the first
+  ten ids and the number of the others; a variable that only has no data for the
+  unit or the years is named too. Where warnings are turned into errors, the
+  call stops there;
+  `warnings.filterwarnings("ignore", message="No data came back")` switches it
+  off. The `INFO` log line counts the variables received, not those asked for.
+  **Stored files** from `data_by_unit`: check that every variable you asked for
+  is in them.
+- An empty selection of years (`years=[]`, `""`, an empty range, `--years ""`)
+  raises `ValueError` before any request. It fetched every year. **Stored
+  files** written from such a call, or with its rows appended, hold years you
+  did not ask for or hold years twice: fetch those again.
+- `data_by_variable` labels a variable id that pandas turned into a decimal
+  (`72305.0`, from a column with a gap) as `72305` in `variable_id`; it wrote
+  `72305.0`. `data_by_unit` takes such an id too; it raised an error. An id
+  with decimals, such as `72305.7`, is a `ValueError` in `data_by_variable`, in
+  `variable` and on the command line; it was cut to `72305`. So is `True`, which
+  was read as variable 1. The text `"72305.0"` is refused as before. **Stored
+  files** with a point in `variable_id`: remove the `.0`; if other digits follow
+  the point, the file holds the variable before the point, so fetch the one you
+  meant.
+- Documentation: level 6 is not just the 2,477 gminas. The BDL also returns the
+  urban and the rural part of each urban-rural gmina, and the former ids of
+  gminas that changed type: 4,180 units and 42 requests for population in every
+  year, not 25 requests. A sum over the level counts the people of urban-rural
+  gminas twice. The README, the usage guide and the docstrings now say so and
+  give the line that keeps the whole gminas. The rows returned are the same as
+  before. **Stored files** hold what the BDL sent. The ones to look at have
+  units whose id ends in `4` or `5`: compute totals and means of level 6 again
+  from the ids ending in `1`, `2` or `3`. Read a CSV file with
+  `dtype={"unit_id": str}` for that.
+- Documentation: `unit_level=None` returns every level in one frame;
+  `units(parent_id)` returns the units of every level below the parent, not
+  only its children; and with `lang="en"` some words in the unit names are
+  translated, so join on `unit_id`.
+
+### Changed
+
+- The lock file uses wrapkit 0.11.8. The accepted range (`wrapkit>=0.11,<0.12`)
+  is the same.
+
 ## [0.2.1] - 2026-12-24
 
 ### Changed

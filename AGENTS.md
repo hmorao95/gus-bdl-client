@@ -128,7 +128,8 @@ Polish words that codespell mistakes for typos go in
 - **Cache**: off by default (`cache_dir=None`, the owner's rule). Keep it off.
 - **Frames**: list methods return the API's fields as snake_case columns
   (lists joined with ", "); data methods return the tidy shape
-  (`TIDY_DIMS`), with `teryt` and the attribute flags.
+  (`TIDY_DIMS`), with `teryt` and the attribute flags, sorted by variable,
+  unit, then date.
 
 ## Writing for human readers
 
@@ -222,7 +223,17 @@ them generically.
   variables. Objects: `{id, subjectId, n1, n2?, level, measureUnitId,
   measureUnitName}`. `variables/{id}` adds `years[]` (72305: 1995 to 2025).
 - `units?level=2`: `{id, name, parentId, level, hasDescription}`; names are
-  Polish upper case (`MAŁOPOLSKIE`) even with `lang=en`.
+  Polish upper case (`MAŁOPOLSKIE`) even with `lang=en`, but some words are
+  translated (`POLAND`, `Nowy Wiśnicz - urban area` for `Nowy Wiśnicz -
+  miasto`).
+- `units?parent-id=` returns every level below the unit, not only its children
+  (seen 2026-12-25: 328 units of levels 3 to 6 for `011200000000`).
+- Level 6 has the urban part (type 4) and the rural part (type 5) of each
+  urban-rural gmina (type 3) as units of their own, and the ids of gminas that
+  changed type, each with its own years: 4,180 units for variable 72305, all
+  years. A total is types 1, 2 and 3 (or 1, 2, 4 and 5), as the description of
+  aggregate 1 says. Without `unit-level` all levels come (4,412 units for 2024;
+  both seen 2026-12-25).
 - `levels`: names are Polish even with `lang=en` ("Poziom Województw").
 - `attributes`: 18 flags `{id, name, symbol, description}`; `name` is what is
   displayed (`value`, `0`, `-`, `- or 0`). Copied into `ATTRIBUTES`.
@@ -231,7 +242,9 @@ them generically.
   name, values: [{year: "2023", val: 3429632, attrId: 1}]}]}`. The year is a
   string.
 - `data/by-unit/{id}?var-id=&year=`: `{totalRecords, unitId, unitName,
-  aggregateId, results: [{id, measureUnitId, lastUpdate, values: [...]}]}`.
+  aggregateId, results: [{id, measureUnitId, lastUpdate, values: [...]}]}`. An
+  unknown `var-id` is left out of a 200 answer (seen 2026-12-25), so
+  `data_by_unit` warns.
 - **Errors**: `{"errors": [{errorResult, errorReason, errorSolution,
   errorCode, errorHelp}]}`; an unknown variable is HTTP 404 with `errorCode`
   3.
