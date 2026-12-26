@@ -128,7 +128,8 @@ Polish words that codespell mistakes for typos go in
 - **Cache**: off by default (`cache_dir=None`, the owner's rule). Keep it off.
 - **Frames**: list methods return the API's fields as snake_case columns
   (lists joined with ", "); data methods return the tidy shape
-  (`TIDY_DIMS`), with `teryt` and the attribute flags.
+  (`TIDY_DIMS`), with `teryt` and the attribute flags, sorted by variable,
+  unit, then date.
 
 ## Writing for human readers
 

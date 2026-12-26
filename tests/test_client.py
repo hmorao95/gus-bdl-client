@@ -631,6 +631,15 @@ def test_data_by_variable_polars(client):
     assert frame.height == 6
 
 
+def _unit(unit_id, name, flags):
+    """This function returns one unit (or variable) of a data answer, a value per flagged year."""
+    values = [
+        {"year": str(year), "val": year - 2000, "attrId": flag}
+        for year, flag in flags.items()
+    ]
+    return {"id": unit_id, "name": name, "values": values}
+
+
 def _by_unit_params(ids, page=0, years=("2023", "2024")):
     """This function returns the query of a by-unit request."""
     return query(
@@ -699,6 +708,39 @@ def test_data_by_unit_polars_and_no_measure(client):
     frame = client.data_by_unit(KRAKOWSKI, [5], as_polars=True)
     assert frame["value"].to_list() == [1.5]
     assert frame["attr_id"].to_list() == [None]
+
+
+# Years whose flags are not in the order of the years: 2015 is not available.
+FLAGGED = {2013: 1, 2014: 11, 2015: 4, 2016: 1, 2017: 9, 2018: 1}
+
+
+@responses.activate
+@pytest.mark.parametrize("as_polars", [False, True])
+def test_flagged_years_stay_in_date_order(client, as_polars):
+    """This function checks that a year with another attribute flag keeps its place in the series."""
+    by_variable = {
+        "totalRecords": 2,
+        "results": [
+            _unit("012400000000", "ŚLĄSKIE", FLAGGED),
+            _unit("011200000000", "MAŁOPOLSKIE", FLAGGED),
+        ],
+    }
+    by_unit = {
+        "totalRecords": 2,
+        "unitId": KRAKOWSKI,
+        "results": [_unit(7, None, FLAGGED), _unit(5, None, FLAGGED)],
+    }
+    add_route(f"data/by-variable/{POPULATION}", by_variable, params=query(page=0))
+    add_route(
+        f"data/by-unit/{KRAKOWSKI}", by_unit, params=_by_unit_params([7, 5], years=())
+    )
+    units = client.data_by_variable(POPULATION, as_polars=as_polars)
+    variables = client.data_by_unit(KRAKOWSKI, [7, 5], as_polars=as_polars)
+    years = list(FLAGGED)
+    assert [d.year for d in units["date"]] == [*years, *years]
+    assert list(units["unit_id"]) == ["011200000000"] * 6 + ["012400000000"] * 6
+    assert [d.year for d in variables["date"]] == [*years, *years]
+    assert list(variables["variable_id"]) == ["5"] * 6 + ["7"] * 6
 
 
 def test_var_ids():

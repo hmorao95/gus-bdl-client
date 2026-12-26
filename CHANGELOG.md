@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Fixed
+
+- Tidy rows are in the documented order: variable, unit, then date. In every
+  version so far the rows of a unit were sorted by attribute flag before the
+  date, so a year with another flag than the rest (not available, preliminary,
+  methodological change and so on) stood outside its series, usually at the
+  end, and `diff()`, `shift()` or `tail()` used the wrong year without a
+  message. The wide shape was right.
+  **Stored files**: the rows and values are right, only their order is not, so
+  nothing has to be fetched again. Sort a tidy file by `variable_id`,
+  `unit_id`, `date`, and run lags, differences and "last value" computations on
+  it again. The files to look at have a unit whose `date` goes back. A file you
+  fetch again has the same rows in the new order; a comparison line by line
+  shows moved lines, not new data.
 ### Changed
 
 - The lock file uses wrapkit 0.11.8. The accepted range (`wrapkit>=0.11,<0.12`)

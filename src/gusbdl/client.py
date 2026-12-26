@@ -1208,8 +1208,12 @@ def _tidy(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return empty_tidy(TIDY_DIMS)
     # wrapkit applies the column order and dtypes (a missing name, flag or unit
-    # becomes <NA>, a null value NaN) and the sort by the dimensions, then date.
-    return tidy_frame(pd.DataFrame(rows), TIDY_DIMS)
+    # becomes <NA>, a null value NaN). It sorts by every dimension before the
+    # date, the attribute flags included, which would take a flagged year out of
+    # its place in the series.
+    frame = tidy_frame(pd.DataFrame(rows), TIDY_DIMS)
+    order = ["variable_id", "unit_id", "date"]
+    return frame.sort_values(order, kind="stable").reset_index(drop=True)
 
 
 def _units_by_year(frame: pd.DataFrame) -> pd.DataFrame:
