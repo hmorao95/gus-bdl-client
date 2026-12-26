@@ -3,6 +3,7 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import logging  # For the DEBUG level and the package logger
+import warnings  # For turning warnings into errors
 
 import pandas as pd  # For expected timestamps and missing values
 import pytest  # For approx and raises
@@ -752,8 +753,8 @@ def test_flagged_years_stay_in_date_order(client, as_polars):
 @responses.activate
 def test_gminas_without_their_parts_add_up(client):
     """This function checks the documented filter that counts everybody in a gmina once."""
-    gminas = {
-        "totalRecords": 5,
+    answer = {
+        "totalRecords": 9,
         "results": [
             {
                 "id": unit_id,
@@ -761,6 +762,10 @@ def test_gminas_without_their_parts_add_up(client):
                 "values": [{"year": "2024", "val": people, "attrId": 1}],
             }
             for unit_id, name, people in (
+                ("011212000000", "SUBREGION", 149),
+                ("011212099000", "Powiat", 49),
+                ("011212061000", "City with powiat status", 100),
+                ("011212061011", "City", 100),  # the same city as a gmina
                 ("011212099011", "Town", 30),  # an urban gmina
                 ("011212099022", "Village", 5),  # a rural gmina
                 ("011212099033", "Both", 14),  # an urban-rural gmina
@@ -769,13 +774,16 @@ def test_gminas_without_their_parts_add_up(client):
             )
         ],
     }
-    params = query([("unit-level", "6"), ("year", "2024")], page=0)
-    add_route(f"data/by-variable/{POPULATION}", gminas, params=params)
-    frame = client.data_by_variable(POPULATION, unit_level=6, years=2024)
+    # Without unit_level: every level in one frame, as the BDL sends it.
+    params = query([("year", "2024")], page=0)
+    add_route(f"data/by-variable/{POPULATION}", answer, params=params)
+    frame = client.data_by_variable(POPULATION, years=2024)
     # Nothing the BDL sends is dropped: the choice is the caller's.
-    assert len(frame) == 5
+    assert len(frame) == 9
     once = frame[frame["unit_id"].str[-1].isin(["1", "2", "3"])]
-    assert once["value"].sum() == 49
+    assert once["value"].sum() == 149
+    powiat = once[once["unit_id"].str.startswith("011212099")]
+    assert powiat["value"].sum() == 49
 
 
 @responses.activate
@@ -804,6 +812,39 @@ def test_data_by_unit_names_the_variables_left_out(client, caplog):
     with pytest.warns(UserWarning, match="999999999"):
         wide = client.data_by_unit(KRAKOWSKI, ids, wide=True)
     assert wide.columns.tolist() == ["date", "5"]
+
+
+@responses.activate
+def test_many_variables_left_out_give_one_short_warning(client):
+    """This function checks that a call over several requests warns once and names ten ids."""
+    ids = list(range(1, 113))
+    for start in (0, 50, 100):
+        add_route(
+            f"data/by-unit/{KRAKOWSKI}",
+            {"unitId": KRAKOWSKI, "results": []},
+            params=_by_unit_params(ids[start : start + 50], years=()),
+        )
+    with pytest.warns(UserWarning, match="No data came back") as caught:
+        client.data_by_unit(KRAKOWSKI, ids)
+    assert len(caught) == 1
+    named = "variable(s) 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 102 more of unit"
+    assert named in str(caught[0].message)
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "switch", [{"message": "No data came back"}, {"category": UserWarning}]
+)
+def test_warning_can_be_switched_off(client, switch):
+    """This function checks the documented filter where warnings are turned into errors."""
+    empty = {"unitId": KRAKOWSKI, "results": []}
+    add_route(f"data/by-unit/{KRAKOWSKI}", empty, params=_by_unit_params([5], years=()))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(UserWarning, match="No data came back"):
+            client.data_by_unit(KRAKOWSKI, 5)
+        warnings.filterwarnings("ignore", **switch)
+        assert client.data_by_unit(KRAKOWSKI, 5).empty
 
 
 @responses.activate
@@ -849,7 +890,9 @@ def test_variable_id_from_a_column_with_gaps(client):
 
 
 @responses.activate
-@pytest.mark.parametrize("bad", [72305.7, float("nan"), "72305.7", True, None])
+@pytest.mark.parametrize(
+    "bad", [72305.7, float("nan"), "72305.7", "72305.0", -5, -5.0, True, None]
+)
 def test_variable_id_must_be_a_whole_number(client, bad):
     """This function checks that an id with decimals is refused, not cut to another variable."""
     for call in (client.data_by_variable, client.variable):

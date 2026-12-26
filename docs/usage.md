@@ -84,8 +84,11 @@ Rows are sorted by variable, unit, then date. `wide=True` gives, for
 `data_by_variable`, one row per unit (`unit_id`, `unit_name`, `teryt`) and one
 column per year; for `data_by_unit`, `date` and one column per variable id.
 The BDL leaves a variable it does not know out of a `data_by_unit` answer
-without an error, so a `UserWarning` names every variable that has no row in
-it; `data_by_variable` raises `NotFoundError` for such an id.
+without an error, so a `UserWarning` names the variables that have no row in
+it: one warning per call, with the first ten ids and the number of the others.
+A variable that only has no data for the unit or the years is named too.
+`warnings.filterwarnings("ignore", message="No data came back")` switches it
+off. `data_by_variable` raises `NotFoundError` for an unknown id.
 `as_polars=True` returns a `polars.DataFrame` (install the `polars` extra:
 `pip install "gus-bdl-client[polars]"`).
 
@@ -117,6 +120,16 @@ units = client.data_by_variable(72305, unit_level=6, years=2024)
 gminas = units[units["unit_id"].str[-1].isin(["1", "2", "3"])]
 gminas["value"].sum()
 ```
+
+For the subregion Krakowski (ids beginning with `0112120`) in 2024, all the
+rows add up to 1,130,164 people and the whole gminas to 774,757, which is the
+BDL's own figure for the subregion.
+
+The filter is for level 6 only: the ids of the levels above end in `0`, and
+their units are not split this way. A city with powiat status comes once at each
+level: Kraków, 809,168 people in 2024, is `011212161000` among the powiats and
+`011212161011` among the gminas. In a frame of all levels (`unit_level=None`)
+the filter leaves the whole gminas; never add up units of different levels.
 
 For urban against rural areas, compare the ids ending in `1` or `4` with those
 ending in `2` or `5`. `client.units(level=6)` lists the same parts; there the

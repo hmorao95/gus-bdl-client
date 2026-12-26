@@ -131,6 +131,8 @@ _SECONDS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)?\s*$", re.IGNORE
 
 # Warnings point at the first line outside this folder: the caller's.
 _PACKAGE = str(Path(__file__).parent)
+# How many variables without data a warning names; it only counts the others.
+_NAMED = 10
 
 _HTTP_TOO_MANY = 429
 _HTTP_NOT_FOUND = 404
@@ -766,6 +768,9 @@ class BDLClient(BaseClient):
             units = client.data_by_variable(72305, unit_level=6, years=2024)
             gminas = units[units["unit_id"].str[-1].isin(["1", "2", "3"])]
 
+        The filter is for level 6 only: the ids of the levels above end in
+        ``0``, and their units are not split this way.
+
         A gmina that changed its type has a new id from that year on, and the
         old id keeps the years before.
 
@@ -869,7 +874,12 @@ class BDLClient(BaseClient):
 
         The API leaves out a variable it does not know without an error (in
         :meth:`data_by_variable` such an id is a :class:`NotFoundError`), so a
-        ``UserWarning`` names the variables that have no row in the answer.
+        ``UserWarning`` names the variables that have no row in the answer. It
+        comes once per call, with the first ten ids and the number of the
+        others, and also for a variable that only has no data for these years.
+        To switch it off::
+
+            warnings.filterwarnings("ignore", message="No data came back")
 
         Args:
             unit_id: The 12-digit BDL unit id, such as ``"011200000000"``.
@@ -924,10 +934,13 @@ class BDLClient(BaseClient):
         )
         if missing := [str(v) for v in ids if str(v) not in received]:
             # A log record alone is not shown unless the caller set up logging.
+            names = ", ".join(missing[:_NAMED])
+            if len(missing) > _NAMED:
+                names += f" and {len(missing) - _NAMED} more"
             msg = (
-                f"No data came back for variable(s) {', '.join(missing)} of unit "
-                f"{unit_id}: the BDL does not know the id, or has no data for this "
-                "unit and these years."
+                f"No data came back for variable(s) {names} of unit {unit_id}: "
+                "the BDL does not know the id, or has no data for this unit and "
+                "these years."
             )
             warnings.warn(msg, UserWarning, skip_file_prefixes=(_PACKAGE,))
         if wide:
@@ -1170,10 +1183,9 @@ def _var_id(var_id: Any) -> int:
     Raises:
         ValueError: If it is not a whole number.
     """
-    number = isinstance(var_id, Real) and not isinstance(var_id, bool)
-    if number and float(var_id).is_integer():
-        return int(var_id)
     text = str(var_id).strip()
+    if isinstance(var_id, Real):
+        text = text.removesuffix(".0")
     if not text.isdecimal():
         msg = f"Variable ids must be whole numbers, got {var_id!r}."
         raise ValueError(msg)

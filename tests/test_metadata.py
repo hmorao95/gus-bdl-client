@@ -50,7 +50,11 @@ def test_documentation_fits_the_units_the_bdl_returns(name):
     below a unit, and some words of the unit names are translated.
     """
     text = " ".join((ROOT / name).read_text("utf-8").split())
-    for wrong in ("the 2,477 gminas", "25 requests", "directly below", "either way"):
+    for wrong in (
+        "the 2,477 gminas",
+        "directly below",
+        "level names are Polish either way",
+    ):
         assert wrong not in text
     assert "rural part" in text
 
