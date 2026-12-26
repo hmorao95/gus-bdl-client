@@ -113,15 +113,20 @@ def _years(value: Any) -> str | None:
 
 def _csv(frame: pd.DataFrame) -> str:
     """
-    This function renders a frame as CSV text, dates as ``YYYY-MM-DD``.
+    This function renders a frame as the CSV text Fire prints, dates as ``YYYY-MM-DD``.
+
+    Printing turns a line feed into the system's line end and Fire adds the
+    last one: pandas' own would leave a blank line after every row in output
+    redirected to a file on Windows.
 
     Args:
         frame: Any frame.
 
     Returns:
-        The CSV text.
+        The CSV text, without a line end after the last row.
     """
-    return frame.to_csv(index=False, date_format="%Y-%m-%d")
+    text = frame.to_csv(index=False, date_format="%Y-%m-%d", lineterminator="\n")
+    return text.removesuffix("\n")
 
 
 def _emit(frame: pd.DataFrame, output: str | None) -> str:

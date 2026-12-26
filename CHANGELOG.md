@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it again. The files to look at have a unit whose `date` goes back. A file you
   fetch again has the same rows in the new order; a comparison line by line
   shows moved lines, not new data.
+- CSV printed by the command line and redirected to a file on Windows no longer
+  has a blank line after every row (`\r\r\n` in Git Bash). pandas skips the
+  blank lines; polars read them as rows, or the last column as text. The text
+  no longer ends with an empty line either. **Stored files** made with `>` on
+  Windows: run the command again, or remove the blank lines. Files written with
+  `--output` are not affected.
 ### Changed
 
 - The lock file uses wrapkit 0.11.8. The accepted range (`wrapkit>=0.11,<0.12`)
